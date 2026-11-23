@@ -305,23 +305,42 @@ async fn real_server_http_stream_aborts_on_mid_transfer_disposition_and_serves_c
     );
     assert!(headers_only.contains("transfer-encoding: chunked"));
 
-    // Dispose the final record while the HTTP transfer is stalled mid-stream.
-    // The stall must stay inside the server's stall limit, or the transfer
-    // would end for the stall and this test would pass for the wrong reason.
+    // Dispose the final record while the HTTP transfer is stalled mid-stream,
+    // and resume reading as soon as its versions are gone: the copy cleanup
+    // and vacuum after that commit are not part of the race. The stall must
+    // stay well inside the server's stall limit, or the transfer would end
+    // for the stall and this test would pass for the wrong reason.
     let stalled_since = std::time::Instant::now();
-    fx.dispose_records(vec![victim_id], evaluated_at, true)
-        .await;
-    assert!(
-        stalled_since.elapsed() < consolebook_server::exports_http::EXPORT_STALL_LIMIT / 2,
-        "disposition took {:?}: too close to the export stall limit to prove the race",
-        stalled_since.elapsed()
+    let drain = async {
+        loop {
+            let gone: bool = sqlx::query_scalar(
+                "SELECT NOT EXISTS (SELECT 1 FROM evaluation_version WHERE evaluation_record_id = ?1)",
+            )
+            .bind(victim_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("poll victim");
+            if gone {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let stalled = stalled_since.elapsed();
+        let mut rest = Vec::new();
+        let _ = client.read_to_end(&mut rest).await;
+        (stalled, rest)
+    };
+    let ((), (stalled, rest)) = tokio::join!(
+        fx.dispose_records(vec![victim_id], evaluated_at, true),
+        drain
     );
-
-    // Drain the rest of the socket: the server must abort the chunked transfer
-    // cleanly without a terminal 0-length chunk, and any received bytes must
-    // fail file-only archive verification.
-    let mut rest = Vec::new();
-    let _ = client.read_to_end(&mut rest).await;
+    assert!(
+        stalled < consolebook_server::exports_http::EXPORT_STALL_LIMIT / 2,
+        "the victim's versions took {stalled:?} to go: too close to the export stall limit to prove the race"
+    );
+    // The server must abort the chunked transfer without a terminal
+    // 0-length chunk, and any received bytes must fail file-only archive
+    // verification.
     raw.extend_from_slice(&rest);
     let (_, body) = split_response(&raw);
     assert!(
