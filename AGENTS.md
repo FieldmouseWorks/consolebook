@@ -74,49 +74,26 @@ a key that isn't its author's shows as Unverified, and CI fails it.
 
 ## Where things live
 
-Start with `git status --short --branch` and the task's issue or PR, with its
-unresolved review feedback; trust no earlier session's word about the head.
-Then read only what the task needs:
+Read only what the task needs:
 
-- Source map, build and local development: [docs/development.md](docs/development.md),
-  whose task index links the ADRs and specifications for each area.
-- Execution: task graphs, roles, authority and effort policy:
-  [docs/workflow.md](docs/workflow.md), the default for substantive work.
-- Next work and milestones: [docs/roadmap.md](docs/roadmap.md), then its issue.
-- Product constraints: [PRINCIPLES.md](PRINCIPLES.md); boundaries, terms and
-  record integrity: [docs/architecture.md](docs/architecture.md),
+- Source map, build, and local dev: [docs/development.md](docs/development.md) (links ADRs and specs by area).
+- Workflow and authority: [docs/workflow.md](docs/workflow.md).
+- Milestones: [docs/roadmap.md](docs/roadmap.md), then the task's issue.
+- Product contracts: [PRINCIPLES.md](PRINCIPLES.md), [docs/architecture.md](docs/architecture.md),
   [domain-model.md](docs/domain-model.md), [records-integrity.md](docs/records-integrity.md).
 
-The server is `crates/consolebook-server/` (`src/` services and the thin CLI,
-`migrations/` persisted constraints, `tests/` integration proof); the UI and
-its typed API client are `web/src/`, and `web/e2e/` drives the binary in a
-browser. `sessions.rs` is login sessions; `training_sessions.rs` is training
-periods.
+Server: `crates/consolebook-server/` (`src/` services + thin CLI, `migrations/` persisted constraints, `tests/` integration tests). UI: `web/src/` and `web/e2e/`. Note: `sessions.rs` is login sessions; `training_sessions.rs` is training periods.
 
 ## Non-negotiable contracts
 
-The record contracts (finalized records immutable, configuration versioned and
-pinned, dates agency-local, authorization owned by domain services, startup
-failing closed, migrations forward-only, an ADR for durable behavior) are the
-P1 list under [Code Review Rules](#code-review-rules); [PRINCIPLES.md](PRINCIPLES.md)
-and the ADRs say why. Use invented agencies, people and incidents only
-([Private](#private)); security reports follow `SECURITY.md` privately.
+Finalized records are immutable, configuration is versioned and pinned, operational dates are agency-local, authorization lives in domain services, startup fails closed, migrations are forward-only, and durable behavior changes need an ADR (see [Code Review Rules](#code-review-rules) and [PRINCIPLES.md](PRINCIPLES.md)). Use invented agencies, people, and incidents only ([Private](#private)); report security issues via `SECURITY.md`.
 
 ## Work and verification
 
-Non-trivial work has one primary issue (search first), an issue-linked branch
-and a PR; never push to `main`. Substantive dependent work keeps one task
-graph in that issue, and guidance names roles, never models or vendors
-(`scripts/check-guidance-names.sh` enforces it): both are stricter than the
-house rules, and [docs/workflow.md](docs/workflow.md) owns them.
-
-The gate is `cargo xtask proof`, which runs the web and Rust sequence in
-[CONTRIBUTING.md](CONTRIBUTING.md) and leaves a receipt; `nix flake check` runs
-only its hermetic part. CONTRIBUTING.md also owns contribution rules, the
-size tiers for Rust modules and the correction ladder, whose rung a PR names.
-Machine preferences and session handoffs stay in ignored local files;
-`CLAUDE.md`, `.agents/rules/` and `.github/copilot-instructions.md` only point
-here.
+- Non-trivial work uses one primary issue, an issue-linked branch, and a PR; never push to `main`.
+- Tracked guidance never names models or vendors (`scripts/check-guidance-names.sh`).
+- Full local gate: `cargo xtask proof` (runs the sequence in [CONTRIBUTING.md](CONTRIBUTING.md); `nix flake check` runs the hermetic subset).
+- Machine-local notes belong in ignored local files; `CLAUDE.md`, `.agents/rules/`, and `.github/copilot-instructions.md` only point here.
 
 <!-- house:prs v1 begin. Copied from FieldmouseWorks/burrow house/prs.md, verbatim. Change it there, not here: burrow's house sync rewrites everything between these markers. -->
 ## Pull requests
