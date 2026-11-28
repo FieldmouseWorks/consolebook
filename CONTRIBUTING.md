@@ -43,10 +43,7 @@ hold is written down with its reason, as the `.github/dependabot.yml` ignore
 rules are. Dependabot proposes grouped weekly version updates after a 7-day
 cooldown, and security updates as advisories appear.
 
-Use [the evidence-driven workflow](docs/workflow.md) for outcome definition,
-roles and ownership, task graphs, evidence-driven continuation, and authorization.
-The primary issue body owns the live graph; issue comments archive completed
-snapshots and receipts. PRs link that record. Simple changes use a short plan.
+See [docs/workflow.md](docs/workflow.md) for authority boundaries and the PR/proof loop.
 The [roadmap](docs/roadmap.md) is the current-state entry point, not a second tracker.
 
 ## Engineering discipline

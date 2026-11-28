@@ -45,9 +45,7 @@ scripted on one machine, not yet on real hosts with a network share, and does
 not yet run on every release ([#119](https://github.com/FieldmouseWorks/consolebook/issues/119)).
 Pre-alpha status still applies.
 
-Work follows the [evidence-driven workflow](workflow.md): one primary issue
-owns each outcome's task graph, permission and effort record, next action,
-and verification receipts.
+Work follows [docs/workflow.md](workflow.md): one primary issue, an issue-linked branch, and a PR verified with `cargo xtask proof`.
 
 Next product gate: finish the approved retention/disposition design in
 [#64](https://github.com/FieldmouseWorks/consolebook/issues/64) under
