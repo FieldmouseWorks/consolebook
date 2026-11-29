@@ -63,12 +63,14 @@ for the owner's merge.
 
 ## Code Review Rules
 
+<!-- house:review v1 begin. Copied from FieldmouseWorks/burrow house/review.md, verbatim. Change it there, not here: burrow's house sync rewrites everything between these markers. -->
 For reviewers, the review bot included. Flag as P1:
 
 - a change that makes a check pass without fixing the thing it checks
 - tests or checks weakened, skipped or deleted to get green
 - secrets, tokens or personal data in the diff or the logs it adds
 - behavior changed beyond what the PR says it does
+<!-- house:review end -->
 - real agencies, people, incidents or operational records in fixtures, docs or
   logs (only invented ones belong here)
 - a migration that edits an existing one instead of moving forward, or changes
