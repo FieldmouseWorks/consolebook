@@ -17,7 +17,7 @@ permissions:
   contents: read
 jobs:
   check:
-    uses: FieldmouseWorks/burrow/.github/workflows/flake-check.yml@932bcadfda10afdb8a527804575bcd6c8a0e0c5b # main
+    uses: FieldmouseWorks/burrow/.github/workflows/flake-check.yml@a873cce7b3800439304ad89612ac7eb2e3cbdca1 # main
     # What the shared workflow needs to attest its result.
     permissions:
       contents: read
