@@ -1,7 +1,9 @@
 {
   description = "Consolebook";
 
-  inputs.burrow.url = "git+https://github.com/FieldmouseWorks/burrow?ref=main&rev=932bcadfda10afdb8a527804575bcd6c8a0e0c5b";
+  # Tracks burrow's main; `flake.lock` pins the commit (`nix flake update
+  # burrow`).
+  inputs.burrow.url = "git+https://github.com/FieldmouseWorks/burrow?shallow=1";
 
   # `nix develop` for the toolchains, `nix flake check` for the gate (see
   # burrow's lib/project.nix). The web, embedded-asset, browser and
