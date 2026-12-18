@@ -213,31 +213,18 @@ jobs:
           sudo journalctl -u consolebook --no-pager | grep 'starting Consolebook' | tail -n 2
           sudo journalctl -u consolebook --since "$(date -d '-1 hour' '+%Y-%m-%d %H:%M')" --until "$(date '+%Y-%m-%d %H:%M')" --no-pager | tail -n 3
           consolebook --version
-      # Jobs share archives through a draft release, published once all pass.
-      - name: Upload to the draft release
+      # Tag builds hand their verified archives to `publish` so PR builds
+      # run with `contents: read` only.
+      - name: Stage release archive for publish
         if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
-            gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
-              --title "Consolebook ${GITHUB_REF_NAME#v}" --notes "Release notes follow." || true
-          gh release upload "$GITHUB_REF_NAME" --clobber \
-            "dist/consolebook-linux-${{ matrix.arch }}.tar.gz" \
-            "dist/consolebook-linux-${{ matrix.arch }}.tar.gz.sha256"
-      # Signed provenance ties the archive to this repository, workflow, and
-      # commit (ADR 0026); verify with `gh attestation verify`.
-      - name: Attest build provenance
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          subject-path: |
+          name: release-linux-${{ matrix.arch }}
+          path: |
             dist/consolebook-linux-${{ matrix.arch }}.tar.gz
             dist/consolebook-linux-${{ matrix.arch }}.tar.gz.sha256
-    permissions:
-      contents: write
-      id-token: write
-      attestations: write
+          if-no-files-found: error
+          retention-days: 1
 
   publish:
     needs: build
@@ -252,6 +239,31 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Download staged release archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-linux-*
+          path: dist
+          merge-multiple: true
+      - name: Create draft release and upload archives
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ls -la dist/consolebook-linux-x86_64.tar.gz dist/consolebook-linux-aarch64.tar.gz
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+              --title "Consolebook ${GITHUB_REF_NAME#v}" --notes "Release notes follow."
+          gh release upload "$GITHUB_REF_NAME" --clobber \
+            dist/consolebook-linux-*.tar.gz \
+            dist/consolebook-linux-*.tar.gz.sha256
+      # Signed provenance ties the archives to this repository, workflow, and
+      # commit (ADR 0026); verify with `gh attestation verify`.
+      - name: Attest archive provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/consolebook-linux-*.tar.gz
+            dist/consolebook-linux-*.tar.gz.sha256
       # The one-line install fetches the installer from the release, not from
       # main, so it is the reviewed script that shipped with the archives.
       - name: Installer as a release asset
