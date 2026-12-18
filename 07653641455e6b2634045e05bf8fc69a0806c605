@@ -1,0 +1,193 @@
+{
+  "conary": "note v1",
+  "change": "5799vgsnwh2b4vr6770memry55",
+  "repo": {
+    "owner": "FieldmouseWorks",
+    "name": "consolebook"
+  },
+  "pr": 264,
+  "url": "https://github.com/FieldmouseWorks/consolebook/pull/264",
+  "summary": "deps: update rust crate serde_json to v1.0.157 [security] - abandoned",
+  "task": null,
+  "author": {
+    "kind": "bot",
+    "login": "fieldmouseworks-workers[bot]",
+    "id": 349565860,
+    "session": null
+  },
+  "landing": {
+    "revision": "533c62d807f500e389ed56a29b199ea5c85a6d79566f04c69e0d227496ed3a00",
+    "before": "3a8aed47da734f338e36eebc535dc25eca710fce",
+    "after": "07653641455e6b2634045e05bf8fc69a0806c605",
+    "by": {
+      "kind": "merge",
+      "login": "TusanHomichi",
+      "id": 41281403
+    },
+    "at": 1797471640000
+  },
+  "evidence": [
+    {
+      "kind": "ci",
+      "check": "check / negative",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/48324763616/job/148376717036"
+    },
+    {
+      "kind": "ci",
+      "check": "check / lane into main",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/48324763616/job/148376716942"
+    },
+    {
+      "kind": "ci",
+      "check": "check / commits",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/48324763616/job/148376716353"
+    },
+    {
+      "kind": "ci",
+      "check": "build-x86_64",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/48324762859/job/148376712615"
+    },
+    {
+      "kind": "ci",
+      "check": "build-aarch64",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/48324762859/job/148376712058"
+    },
+    {
+      "kind": "ci",
+      "check": "house",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/48324762919/job/148376711645"
+    },
+    {
+      "kind": "ci",
+      "check": "Analyze (javascript-typescript)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/48324752991/job/148376689649"
+    },
+    {
+      "kind": "ci",
+      "check": "Analyze (actions)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/48324752991/job/148376688975"
+    },
+    {
+      "kind": "ci",
+      "check": "house/title (#264)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/48324762919"
+    },
+    {
+      "kind": "ci",
+      "check": "house/rust-first (#264)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/48324762919"
+    },
+    {
+      "kind": "ci",
+      "check": "house/timers (#264)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/48324762919"
+    },
+    {
+      "kind": "ci",
+      "check": "house/file-size (#264)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/48324762919"
+    },
+    {
+      "kind": "ci",
+      "check": "house/guide-size (#264)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/48324762919"
+    },
+    {
+      "kind": "ci",
+      "check": "house/model-names (#264)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/48324762919"
+    },
+    {
+      "kind": "ci",
+      "check": "house/branch (#264)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/48324762919"
+    },
+    {
+      "kind": "ci",
+      "check": "CodeQL",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/runs/148377102593"
+    },
+    {
+      "kind": "ci",
+      "check": "check / check",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/48324763616/job/148376817150"
+    },
+    {
+      "kind": "ci",
+      "check": "fmt-clippy-test",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/48324762893/job/148376712167"
+    },
+    {
+      "kind": "ci",
+      "check": "Analyze (rust)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/48324752991/job/148376689652"
+    },
+    {
+      "kind": "ci",
+      "check": "house",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/48512183082/job/149032961760"
+    },
+    {
+      "kind": "ci",
+      "check": "house/title (#264)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/48512183082"
+    },
+    {
+      "kind": "ci",
+      "check": "house/rust-first (#264)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/48512183082"
+    },
+    {
+      "kind": "ci",
+      "check": "house/timers (#264)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/48512183082"
+    },
+    {
+      "kind": "ci",
+      "check": "house/file-size (#264)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/48512183082"
+    },
+    {
+      "kind": "ci",
+      "check": "house/guide-size (#264)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/48512183082"
+    },
+    {
+      "kind": "ci",
+      "check": "house/model-names (#264)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/48512183082"
+    },
+    {
+      "kind": "ci",
+      "check": "house/branch (#264)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/48512183082"
+    }
+  ]
+}
