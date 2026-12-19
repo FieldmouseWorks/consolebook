@@ -1,0 +1,109 @@
+{
+  "conary": "note v1",
+  "change": "74cjdf2ejpntbahkgqw0xvf6nh",
+  "repo": {
+    "owner": "FieldmouseWorks",
+    "name": "consolebook"
+  },
+  "pr": 277,
+  "url": "https://github.com/FieldmouseWorks/consolebook/pull/277",
+  "summary": "ci: move flake checks into native pr-gate, retire flake.nix and add attestation",
+  "task": null,
+  "author": {
+    "kind": "person",
+    "login": "TusanHomichi",
+    "id": 41281403,
+    "session": null
+  },
+  "landing": {
+    "revision": "5de4e763a3e5cbbe86b01f14a17c13fce395ce79073962086c2461794df695f9",
+    "before": "3cafd57d6af624d68ce6589186bcc3d76c8be4ec",
+    "after": "6c32ff5ec31100daea5efd1bdd7f17616b2509f6",
+    "by": {
+      "kind": "merge",
+      "login": "TusanHomichi",
+      "id": 41281403
+    },
+    "at": 1797708925000
+  },
+  "evidence": [
+    {
+      "kind": "ci",
+      "check": "CodeQL",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/runs/155912800941"
+    },
+    {
+      "kind": "ci",
+      "check": "fmt-clippy-test",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/50529529084/job/155912661449"
+    },
+    {
+      "kind": "ci",
+      "check": "changes",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/50529529084/job/155912661265"
+    },
+    {
+      "kind": "ci",
+      "check": "build-aarch64",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/50529528547/job/155912660133"
+    },
+    {
+      "kind": "ci",
+      "check": "analyze (actions)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/50529528566/job/155912660093"
+    },
+    {
+      "kind": "ci",
+      "check": "analyze (javascript-typescript)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/50529528566/job/155912660027"
+    },
+    {
+      "kind": "ci",
+      "check": "build-x86_64",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/50529528547/job/155912659925"
+    },
+    {
+      "kind": "ci",
+      "check": "analyze (rust)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/50529528566/job/155912659854"
+    },
+    {
+      "kind": "ci",
+      "check": "house",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/50529528551/job/155912659640"
+    },
+    {
+      "kind": "ci",
+      "check": "house/title (#277)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/50529528551"
+    },
+    {
+      "kind": "ci",
+      "check": "house/file-size (#277)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/50529528551"
+    },
+    {
+      "kind": "ci",
+      "check": "house/branch (#277)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/50529528551"
+    },
+    {
+      "kind": "ci",
+      "check": "house/mention (#277)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/50529528551"
+    }
+  ]
+}
