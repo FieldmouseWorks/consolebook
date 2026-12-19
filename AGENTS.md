@@ -43,7 +43,7 @@ Finalized records are immutable, configuration is versioned and pinned, operatio
 
 - Non-trivial work uses one primary issue, an issue-linked branch, and a PR; never push to `main`.
 - Tracked guidance never names models or vendors (`scripts/check-guidance-names.sh`).
-- Full local gate: `cargo xtask proof` (runs the sequence in [CONTRIBUTING.md](CONTRIBUTING.md); `nix flake check` runs the hermetic subset).
+- Full local gate: `cargo xtask proof` (runs the sequence in [CONTRIBUTING.md](CONTRIBUTING.md)).
 - Machine-local notes belong in ignored local files; `CLAUDE.md`, `.agents/rules/`, and `.github/copilot-instructions.md` only point here.
 
 <!-- house:prs v1 begin. Copied from FieldmouseWorks/burrow house/prs.md, verbatim. Change it there, not here. -->
