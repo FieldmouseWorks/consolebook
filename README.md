@@ -63,7 +63,7 @@ The screenshots show invented data from the demo below.
 
 ## Try the demo
 
-With Rust and Node.js 24 installed (or `nix develop`, which provides both):
+With Rust and Node.js 24 installed:
 
 ```sh
 git clone https://github.com/FieldmouseWorks/consolebook && cd consolebook
