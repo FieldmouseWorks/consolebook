@@ -164,7 +164,8 @@ with zero side effects.
   tombstone is retained) or an archive spanning disposed records carries
   structured disposition entries beside retained units rather than silently
   omitting them; `export verify` reports retained units verified and disposed
-  units as **lawfully disposed (content unavailable for verification)**.
+  records as **lawfully disposed (content unavailable for verification)**
+  ([format](formats/record-export.md), [ADR 0030 §9](decisions/0030-lawful-disposition-scope-and-recovery.md)).
 - **Trainee packets (`#216`, ADR 0015):** Packets carry retained units,
   retained tombstones for disposed records of that enrollment, and any
   policy-boundary closures after tombstone expiry; `export verify` never claims

@@ -34,6 +34,11 @@ not a production-readiness statement.
   `cargo xtask drill` (were `scripts/restore-drill/seed_collect.py` and
   Python inside `run.sh`), so nothing in the repository needs Python. The
   drill's passwords are made for each run.
+- Record exports are `format_version` 2: an archive carries
+  `disposition/evidence.json` for lawfully disposed records and policy
+  boundaries in its scope, and `export verify` reports retained, disposed and
+  boundary-closed content apart. Version-1 archives still verify. A transfer
+  that fails part way no longer ends in a readable ZIP.
 
 ## [0.3.0] - 2026-10-15
 
