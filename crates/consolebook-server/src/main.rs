@@ -14,8 +14,8 @@ use consolebook_server::public_url::PublicUrl;
 use consolebook_server::serve_lock::ServeLock;
 use consolebook_server::users::{IssueRefusal, ResetOrigin};
 use consolebook_server::{
-    BUILD_COMMIT, BUILD_IDENTITY, VERSION, backup, doctor, export_verify, http, restore, scheduler,
-    sessions, setup, storage, users,
+    BUILD_COMMIT, BUILD_IDENTITY, VERSION, backup, doctor, export_verify, http, record_pdf,
+    restore, scheduler, sessions, setup, storage, users,
 };
 
 #[derive(Parser)]
@@ -150,6 +150,15 @@ enum ExportAction {
         /// Path to the export archive (.zip).
         archive: PathBuf,
     },
+    /// Render deterministic Typst PDFs for every retained record version in a
+    /// verified export or trainee-packet archive, completely offline.
+    Pdf {
+        /// Path to the export archive (.zip).
+        archive: PathBuf,
+        /// Directory where rendered PDFs will be written.
+        #[arg(short, long)]
+        output: PathBuf,
+    },
 }
 
 fn init_logging() {
@@ -213,6 +222,9 @@ async fn main() -> ExitCode {
         Command::Export {
             action: ExportAction::Verify { archive },
         } => run_export_verify(&archive),
+        Command::Export {
+            action: ExportAction::Pdf { archive, output },
+        } => run_export_pdf(&archive, &output),
         Command::SetupCode => run_setup_code(&cli.data_dir).await,
         Command::CheckPublicUrl { url } => {
             println!("{url}");
@@ -464,6 +476,15 @@ async fn run_restore(
             backup.display()
         );
     }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn run_export_pdf(archive: &std::path::Path, output: &std::path::Path) -> Result<ExitCode> {
+    let written = record_pdf::render_archive_pdfs(archive, output)?;
+    for path in &written {
+        println!("{}", path.display());
+    }
+    eprintln!("rendered {} deterministic PDF(s)", written.len());
     Ok(ExitCode::SUCCESS)
 }
 

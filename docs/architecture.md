@@ -79,9 +79,11 @@ hashes. Acknowledgments, amendments, weekly summaries, and task signoffs remain
 separate typed history. Structured record exports and trainee packets carry
 stored bytes verbatim and verify from the archive alone (ADRs 0011–0015).
 
-Typst is the planned renderer for stable PDF presentations. Templates and
-redistribution-friendly fonts will ship with the application in a later
-Milestone 5 slice.
+Typst renders deterministic, tagged PDF presentations in-process from the stored
+immutable record envelope using compiled-in templates and bundled fonts
+(`record_pdf`; ADR 0031). Both the web endpoint and the offline
+`consolebook-server export pdf` command produce identical output with no
+external renderer or host font dependencies.
 
 A PDF is a presentation of a record version. The structured record remains independently exportable.
 

@@ -43,7 +43,7 @@ asset="consolebook-linux-$arch.tar.gz"
 rm -rf "dist/$name" "dist/$asset" "dist/$asset.sha256"
 mkdir -p "dist/$name"
 install -m 0755 "$binary" "dist/$name/consolebook"
-install -m 0644 install/consolebook.service LICENSE README.md CHANGELOG.md "dist/$name/"
+install -m 0644 install/consolebook.service LICENSE THIRD_PARTY_NOTICES.txt README.md CHANGELOG.md "dist/$name/"
 install -m 0755 install/install.sh "dist/$name/"
 tar -C dist -czf "dist/$asset" "$name"
 (cd dist && sha256sum "$asset" >"$asset.sha256")

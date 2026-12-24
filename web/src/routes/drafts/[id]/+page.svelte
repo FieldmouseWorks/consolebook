@@ -8,24 +8,18 @@
 		acknowledgeRecord,
 		amendRecord,
 		attestRecord,
-		describeExportError,
-		downloadExport,
 		finalizeDraft,
 		finalizedVersion,
 		finalizedVersionAt,
 		getAcknowledgment,
 		getDraft,
 		linkableDailies,
-		recordExportPath,
-		recordVersionExportPath,
 		addSummaryLink,
 		removeSummaryLink,
 		reviewDraft,
 		saveDraftContent,
 		submitDraft,
 		transferDraft,
-		verifyVersion,
-		verifyVersionAt,
 		versionHistory,
 		type Acknowledgment,
 		type AttestedKind,
@@ -37,7 +31,6 @@
 		type SkeletonCompetency,
 		type SummaryLink,
 		type TraineeAckKind,
-		type Verification,
 		type VersionHistoryRow
 	} from '#lib/api.js';
 	import {
@@ -47,6 +40,7 @@
 		type EditorSnapshot,
 		type SaveResult
 	} from '#lib/drafts/editor.svelte.js';
+	import FinalizedExportPanel from '#lib/drafts/FinalizedExportPanel.svelte';
 	import RefusedTextPanel from '#lib/drafts/RefusedTextPanel.svelte';
 	import { instant } from '#lib/format.js';
 	import type { ShellData } from '../../+layout';
@@ -164,33 +158,8 @@
 	// then presents from the stored envelope, never from live rows
 	// (ADR 0011).
 	let sealed: FinalizedView | null = $state(null);
-	let verification: Verification | null = $state(null);
 	let ack: Acknowledgment | null = $state(null);
 	let versions: VersionHistoryRow[] = $state([]);
-
-	// An export is the sealed record leaving as it was stored: the
-	// canonical bytes verbatim beside a manifest, verifiable anywhere
-	// (ADR 0014).
-	let exportError = $state('');
-	let exported = $state('');
-	async function exportArchive(path: string) {
-		exportError = '';
-		exported = '';
-		busy = true;
-		try {
-			exported = await downloadExport(path);
-		} catch (err) {
-			exportError = describeExportError(err);
-		} finally {
-			busy = false;
-		}
-	}
-	function exportSealedVersion() {
-		if (sealed === null) {
-			return;
-		}
-		void exportArchive(recordVersionExportPath(draftId, sealed.meta.version_number));
-	}
 	// The link picker for weekly summaries: the enrollment's finalized
 	// dailies not yet linked.
 	let linkable: SummaryLink[] = $state([]);
@@ -222,8 +191,6 @@
 			let nextSealed: FinalizedView | null = null;
 			let nextAck: Acknowledgment | null = null;
 			let nextVersions: VersionHistoryRow[] = [];
-			// A draft that is no longer finalized has nothing to verify.
-			let clearVerification = false;
 			if (fetched.status === 'finalized') {
 				// The envelope is the only permitted presentation of a
 				// finalized record (ADR 0011): if it cannot load, the page
@@ -234,8 +201,6 @@
 						: await finalizedVersionAt(wantedDraft, wanted);
 				nextAck = (await getAcknowledgment(wantedDraft)).acknowledgment;
 				nextVersions = (await versionHistory(wantedDraft)).versions;
-			} else {
-				clearVerification = true;
 			}
 			let nextLinkable: SummaryLink[] = [];
 			if (fetched.record_type === 'weekly_summary' && fetched.status !== 'finalized') {
@@ -252,9 +217,6 @@
 			ack = nextAck;
 			versions = nextVersions;
 			linkable = nextLinkable;
-			if (clearVerification) {
-				verification = null;
-			}
 		} catch (err) {
 			if (editor !== origin || draftId !== wantedDraft || requestedVersion !== wanted) {
 				return null;
@@ -611,19 +573,6 @@
 			shown.meta.version_number < current.latest_version_number
 		);
 	});
-
-	async function verifyNow() {
-		error = '';
-		try {
-			const shown = sealed;
-			verification =
-				shown === null || !viewingSuperseded
-					? await verifyVersion(draftId)
-					: await verifyVersionAt(draftId, shown.meta.version_number);
-		} catch (err) {
-			error = err instanceof ApiError ? err.message : 'the server could not be reached';
-		}
-	}
 
 	// Acknowledgment records receipt, not agreement (docs/domain-model.md):
 	// the trainee speaks for themselves; a reviewer attests only what the
@@ -1605,60 +1554,9 @@
 	</section>
 
 	{#if view.status === 'finalized' && sealed !== null}
-		<section class="panel">
-			<h2>Integrity and export</h2>
-			<p class="quiet small-note">Content hash: <code>{sealed.meta.content_hash}</code></p>
-			<p class="quiet small-note">Chain hash: <code>{sealed.meta.chain_hash}</code></p>
-			<div class="row route">
-				<button type="button" class="secondary" onclick={verifyNow}>
-					Verify hashes
-				</button>
-				{#if verification !== null}
-					{#if verification.content_hash_ok && verification.chain_hash_ok}
-						<span class="quiet-inline" role="status">
-							Recomputed from the stored record: both fingerprints match.
-						</span>
-					{:else}
-						<span class="error" role="alert">
-							The stored fingerprints do not match the stored record.
-						</span>
-					{/if}
-				{/if}
-			</div>
-			<p class="quiet small-note">
-				Verification proves this record reproduces consistently from what is
-				stored; it is not by itself proof against a writer with direct
-				database access.
-			</p>
-			<div class="row route">
-				<button
-					type="button"
-					class="secondary"
-					disabled={busy}
-					onclick={exportSealedVersion}
-				>
-					Export this version
-				</button>
-				<button
-					type="button"
-					class="secondary"
-					disabled={busy}
-					onclick={() => exportArchive(recordExportPath(draftId))}
-				>
-					Export all versions
-				</button>
-				{#if exported}
-					<span class="quiet-inline" role="status">Downloaded {exported}.</span>
-				{/if}
-				{#if exportError}
-					<span class="error" role="alert">{exportError}</span>
-				{/if}
-			</div>
-			<p class="quiet small-note">
-				An export carries the stored record bytes verbatim beside a manifest
-				and verifies anywhere with <code>consolebook-server export verify</code>.
-			</p>
-		</section>
+		{#key `${draftId}:${sealed.meta.version_number}:${sealed.meta.content_hash}`}
+			<FinalizedExportPanel {draftId} {sealed} disabled={busy} />
+		{/key}
 	{/if}
 {/if}
 

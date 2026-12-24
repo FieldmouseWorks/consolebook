@@ -691,6 +691,18 @@ test('coordinator signs off tasks with override reasons and links a finalized da
 		await expect(
 			page.getByText('Recomputed from the stored record: both fingerprints match.')
 		).toBeVisible();
+
+		const [pdfDownload] = await Promise.all([
+			page.waitForEvent('download'),
+			page.getByRole('button', { name: 'Download PDF' }).click()
+		]);
+		expect(pdfDownload.suggestedFilename()).toMatch(/^consolebook-record-\d+-v1\.pdf$/);
+		const pdfPath = await pdfDownload.path();
+		expect(pdfPath).not.toBeNull();
+		const fs = await import('node:fs');
+		const header = fs.readFileSync(pdfPath!).subarray(0, 5).toString('ascii');
+		expect(header).toBe('%PDF-');
+		await expect(page.getByText(`Downloaded ${pdfDownload.suggestedFilename()}.`)).toBeVisible();
 	} finally {
 		await Promise.all(contexts.map((context) => context.close()));
 	}

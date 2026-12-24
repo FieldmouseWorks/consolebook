@@ -49,7 +49,7 @@ Draft (autosave + per-person attribution)
   -> Finalize (canonical JSON bytes + SHA-256 content & chain hashes, DB-immutable)
   -> Acknowledge (trainee records receipt, response, or refusal — never implies agreement)
   -> Amend (correction seals v2 with reason; v1 and its acknowledgment stay intact)
-  -> Export & Verify (ZIP archive checked offline by `consolebook-server export verify`)
+  -> Export, Verify & Print (ZIP verified offline with `export verify`; deterministic Typst PDFs)
 ```
 
 ## Verify an export offline
@@ -92,6 +92,10 @@ verified 10 of 10 units and 4 of 4 documents: the packet is consistent with its 
   report versions they cover. Signoffs keep their full history, including
   overrides and the reasons for them.
 - **Trainees see their own file** and can download it as a verifiable packet.
+- **Deterministic PDFs from the single binary.** Finalized daily reports and
+  weekly summaries render to print-ready, tagged PDFs in-process with bundled
+  Typst and fonts — both from the browser (**Download PDF**) and offline from
+  any verified archive via `consolebook-server export pdf <archive.zip> --output pdfs/`.
 - **Retention policies and record holds** are explicit, attributed workflows.
 - **Boring to operate.** One static Rust executable and one SQLite data
   directory. A one-command install and upgrade on Linux, automatic validated
