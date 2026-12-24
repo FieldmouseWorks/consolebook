@@ -1,6 +1,7 @@
 //! In-process Typst `World` backed solely by compiled-in assets and
 //! in-memory JSON data — no host filesystem, network, or system fonts.
 
+use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use anyhow::{Result, bail};
@@ -16,10 +17,20 @@ use typst_pdf::{PdfOptions, Timestamp};
 
 const TEMPLATE_SOURCE: &str = include_str!("template.typ");
 
+/// Output of one deterministic Typst PDF compilation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct CompiledPdf {
+    pub bytes: Vec<u8>,
+    pub page_count: usize,
+}
+
 struct SharedTypst {
     library: LazyHash<Library>,
     book: LazyHash<FontBook>,
     fonts: Vec<Font>,
+    /// Subset of `fonts` whose families are used by `template.typ` for
+    /// prose and monospace values (`Libertinus Serif` and `DejaVu Sans Mono`).
+    template_fonts: Vec<Font>,
     main_id: FileId,
     data_id: FileId,
     main_source: Source,
@@ -28,10 +39,16 @@ struct SharedTypst {
 static SHARED: LazyLock<SharedTypst> = LazyLock::new(|| {
     let mut book = FontBook::new();
     let mut fonts = Vec::new();
+    let mut template_fonts = Vec::new();
     for raw in typst_assets::fonts() {
         let buffer = Bytes::new(raw);
         for font in Font::iter(buffer) {
-            book.push(font.info().clone());
+            let info = font.info().clone();
+            let family = info.family.to_ascii_lowercase();
+            if family == "libertinus serif" || family == "dejavu sans mono" {
+                template_fonts.push(font.clone());
+            }
+            book.push(info);
             fonts.push(font);
         }
     }
@@ -48,11 +65,22 @@ static SHARED: LazyLock<SharedTypst> = LazyLock::new(|| {
         library: LazyHash::new(Library::default()),
         book: LazyHash::new(book),
         fonts,
+        template_fonts,
         main_id,
         data_id,
         main_source,
     }
 });
+
+/// Evicts Typst's process-global `comemo` caches on drop (success or error) so
+/// distinct record contents never accumulate across requests or offline batches.
+struct ComemoEvictGuard;
+
+impl Drop for ComemoEvictGuard {
+    fn drop(&mut self) {
+        typst::comemo::evict(0);
+    }
+}
 
 struct RecordWorld {
     data: Bytes,
@@ -99,6 +127,41 @@ impl World for RecordWorld {
     }
 }
 
+/// Returns every distinct printable scalar value in `texts` that is absent from
+/// the template's bundled fonts (`Libertinus Serif` and `DejaVu Sans Mono`).
+///
+/// Failing closed on uncovered characters prevents silently rendering missing-
+/// glyph placeholders (`□□□`) in an official record presentation.
+pub(super) fn find_uncovered_chars<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<char> {
+    let mut missing = BTreeSet::new();
+    for text in texts {
+        for ch in text.chars() {
+            if ch.is_whitespace() || ch.is_control() || is_format_char(ch) {
+                continue;
+            }
+            if !SHARED
+                .template_fonts
+                .iter()
+                .any(|font| font.info().coverage.contains(u32::from(ch)))
+            {
+                missing.insert(ch);
+            }
+        }
+    }
+    missing.into_iter().collect()
+}
+
+fn is_format_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{00AD}' // soft hyphen
+            | '\u{200B}'..='\u{200F}' // zero-width & directional marks
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{FEFF}'
+    )
+}
+
 fn datetime_from_unix(unix_seconds: i64) -> Result<Datetime> {
     let dt = OffsetDateTime::from_unix_timestamp(unix_seconds)
         .map_err(|err| anyhow::anyhow!("invalid unix timestamp {unix_seconds}: {err}"))?;
@@ -116,7 +179,12 @@ fn datetime_from_unix(unix_seconds: i64) -> Result<Datetime> {
 
 /// Compiles the built-in Typst template with `data_json` into deterministic
 /// tagged PDF bytes pinned to `finalized_at` and `ident`.
-pub(super) fn compile_pdf(data_json: Vec<u8>, finalized_at: i64, ident: &str) -> Result<Vec<u8>> {
+pub(super) fn compile_pdf(
+    data_json: Vec<u8>,
+    finalized_at: i64,
+    ident: &str,
+) -> Result<CompiledPdf> {
+    let _evict = ComemoEvictGuard;
     let dt = datetime_from_unix(finalized_at)?;
     let world = RecordWorld {
         data: Bytes::new(data_json),
@@ -132,7 +200,17 @@ pub(super) fn compile_pdf(data_json: Vec<u8>, finalized_at: i64, ident: &str) ->
             .join("; ");
         anyhow::anyhow!("typst compilation failed: {summary}")
     })?;
+    if !compiled.warnings.is_empty() {
+        let summary = compiled
+            .warnings
+            .into_iter()
+            .map(|diag| diag.message.to_string())
+            .collect::<Vec<_>>()
+            .join("; ");
+        bail!("typst compilation emitted warnings: {summary}");
+    }
 
+    let page_count = document.pages().len();
     let options = PdfOptions {
         ident: Smart::Custom(ident.to_owned()),
         creator: Smart::Custom(Some(format!("Consolebook {}", crate::VERSION))),
@@ -153,5 +231,5 @@ pub(super) fn compile_pdf(data_json: Vec<u8>, finalized_at: i64, ident: &str) ->
     if !bytes.starts_with(b"%PDF-") {
         bail!("typst PDF exporter produced non-PDF output");
     }
-    Ok(bytes)
+    Ok(CompiledPdf { bytes, page_count })
 }

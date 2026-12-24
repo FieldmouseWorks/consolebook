@@ -1555,7 +1555,7 @@
 
 	{#if view.status === 'finalized' && sealed !== null}
 		{#key `${draftId}:${sealed.meta.version_number}:${sealed.meta.content_hash}`}
-			<FinalizedExportPanel {draftId} {sealed} {viewingSuperseded} disabled={busy} />
+			<FinalizedExportPanel {draftId} {sealed} disabled={busy} />
 		{/key}
 	{/if}
 {/if}

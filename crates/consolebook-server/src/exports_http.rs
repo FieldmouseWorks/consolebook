@@ -729,10 +729,18 @@ async fn export_version_pdf(
     current: CurrentUser,
     Path((id, number)): Path<(i64, i64)>,
 ) -> Result<Response, ApiError> {
-    let Ok(_slot) = state.export_slots.clone().try_acquire_owned() else {
+    let Ok(slot) = state.export_slots.clone().try_acquire_owned() else {
         return Err(export_busy());
     };
-    match record_pdf::render_version(&state.pool, current.user.id, id, number).await? {
+    match record_pdf::render_version_with_permit(
+        &state.pool,
+        current.user.id,
+        id,
+        number,
+        Some(slot),
+    )
+    .await?
+    {
         Ok(pdf) => {
             let disposition = format!("attachment; filename=\"{}\"", pdf.file_name);
             Ok((
@@ -767,6 +775,14 @@ fn pdf_refusal(refusal: PdfRefusal) -> ApiError {
             StatusCode::FORBIDDEN,
             "capability_required",
             "rendering a record PDF takes the record's read authority",
+        ),
+        PdfRefusal::UnsupportedContent(missing) => ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "unsupported_pdf_content",
+            format!(
+                "this record contains characters outside bundled PDF font coverage ({}); download the structured export archive instead",
+                record_pdf::format_missing_chars(&missing)
+            ),
         ),
     }
 }

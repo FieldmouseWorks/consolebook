@@ -6,7 +6,6 @@
 		recordExportPath,
 		recordVersionExportPath,
 		recordVersionPdfPath,
-		verifyVersion,
 		verifyVersionAt,
 		type FinalizedView,
 		type Verification
@@ -15,12 +14,10 @@
 	let {
 		draftId,
 		sealed,
-		viewingSuperseded,
 		disabled = false
 	}: {
 		draftId: number;
 		sealed: FinalizedView;
-		viewingSuperseded: boolean;
 		disabled?: boolean;
 	} = $props();
 
@@ -32,10 +29,9 @@
 
 	async function verifyNow() {
 		verifyError = '';
+		verification = null;
 		try {
-			verification = !viewingSuperseded
-				? await verifyVersion(draftId)
-				: await verifyVersionAt(draftId, sealed.meta.version_number);
+			verification = await verifyVersionAt(draftId, sealed.meta.version_number);
 		} catch (err) {
 			verifyError = err instanceof ApiError ? err.message : 'the server could not be reached';
 		}

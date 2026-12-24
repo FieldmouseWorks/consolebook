@@ -1,7 +1,8 @@
-//! Deterministic Typst PDF rendering for finalized evaluation records (#288).
+//! Deterministic Typst PDF rendering for finalized evaluation records (#288; ADR 0031).
 //! Every fixture is invented.
 
 use std::fs;
+use std::io::{Cursor, Read, Write};
 use std::process::Command;
 
 use axum::body::Body;
@@ -14,14 +15,16 @@ use consolebook_server::programs::{
     PolicyDef, RecordType, ScaleDef, ScaleKind, TaskDef, VersionContent,
 };
 use consolebook_server::record_export::{self, Scope};
-use consolebook_server::record_pdf::{self, PdfRefusal};
+use consolebook_server::record_pdf::{self, PdfRefusal, RecordFingerprints};
 use consolebook_server::training_sessions::{self, Disposition, SessionInput};
 use consolebook_server::{
-    amendments, assignments, data_dir::DataDir, enrollments, evaluation_drafts, finalization,
-    setup, storage, summaries,
+    amendments, assignments, canonical, data_dir::DataDir, enrollments, evaluation_drafts,
+    finalization, record_envelope, setup, storage, summaries,
 };
 use http_body_util::BodyExt;
 use tower::ServiceExt;
+use zip::write::SimpleFileOptions;
+use zip::{ZipArchive, ZipWriter};
 
 mod support;
 
@@ -246,6 +249,19 @@ impl Fixture {
         format!("{}={token}", consolebook_server::http::SESSION_COOKIE)
     }
 
+    async fn record_export_audit_count(&self, record_id: i64) -> i64 {
+        sqlx::query_scalar(
+            "SELECT COUNT(*) FROM audit_event
+             WHERE kind = 'record_exported'
+               AND subject_kind = 'record'
+               AND subject_id = ?1",
+        )
+        .bind(record_id)
+        .fetch_one(&self.pool)
+        .await
+        .expect("audit count")
+    }
+
     async fn create_finalized_daily(&self, date: &str, narrative: &str) -> (i64, i64) {
         let session_id = training_sessions::create(
             &self.pool,
@@ -311,11 +327,12 @@ impl Fixture {
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
-async fn renders_deterministic_immutable_pdfs_for_daily_amended_weekly_and_unicode() {
+async fn renders_deterministic_immutable_pdfs_for_schema1_schema2_amended_weekly_and_pagination() {
     let fx = Fixture::new().await;
 
-    // Include Unicode, Typst markup metacharacters, and a long multi-page narrative.
-    let tricky_paragraph = "Invented shift notes with Typst chars: #heading $math$ @ref *bold* _italic_ `code` \\ <tag> /* comment */ — naïve café 日本語 911.";
+    // Supported Unicode (extended Latin, Greek, punctuation) + Typst markup
+    // metacharacters + long multi-page narrative.
+    let tricky_paragraph = "Invented shift notes with Typst chars: #heading $math$ @ref *bold* _italic_ `code` \\ <tag> /* comment */ — naïve café résumé, Ω, Δ, №, § 911.";
     let long_narrative = (1..=35)
         .map(|i| format!("Paragraph {i}: {tricky_paragraph}"))
         .collect::<Vec<_>>()
@@ -325,7 +342,7 @@ async fn renders_deterministic_immutable_pdfs_for_daily_amended_weekly_and_unico
         .create_finalized_daily("2026-06-01", &long_narrative)
         .await;
 
-    // Repeated renders are byte-for-byte identical.
+    // Repeated renders are byte-for-byte identical and paginate across multiple pages.
     let first = record_pdf::render_version(&fx.pool, fx.cto_id, daily_id, 1)
         .await
         .expect("call")
@@ -335,6 +352,11 @@ async fn renders_deterministic_immutable_pdfs_for_daily_amended_weekly_and_unico
         .expect("call")
         .expect("rendered");
     assert!(first.bytes.starts_with(b"%PDF-"));
+    assert!(
+        first.page_count >= 2,
+        "long narrative must paginate across multiple pages, got {}",
+        first.page_count
+    );
     assert_eq!(
         first.file_name,
         format!("consolebook-record-{daily_id}-v1.pdf")
@@ -358,6 +380,34 @@ async fn renders_deterministic_immutable_pdfs_for_daily_amended_weekly_and_unico
         first.bytes, after_rename.bytes,
         "historical PDF must render solely from stored envelope, unaffected by live user renames"
     );
+
+    // Genuine schema-1 envelope (record_schema = 1, daily_reports absent) renders deterministically.
+    let (v1_bytes, _, _): (Vec<u8>, String, String) = sqlx::query_as(
+        "SELECT canonical_bytes, content_hash, chain_hash FROM evaluation_version WHERE id = ?1",
+    )
+    .bind(daily_v1_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("v1 row");
+    let mut schema1_val: serde_json::Value = serde_json::from_slice(&v1_bytes).expect("json");
+    let obj = schema1_val.as_object_mut().expect("object");
+    obj.remove("daily_reports");
+    obj.get_mut("record")
+        .and_then(serde_json::Value::as_object_mut)
+        .expect("record")
+        .insert("record_schema".into(), serde_json::json!(1));
+    let schema1_canonical = canonical::canonical_bytes(&schema1_val).expect("canonical");
+    let schema1_env = record_envelope::parse(&schema1_canonical).expect("schema 1 envelope");
+    assert_eq!(schema1_env.record.record_schema, 1);
+    let schema1_fp = RecordFingerprints {
+        content_hash: canonical::content_hash_hex(&schema1_canonical),
+        chain_hash: canonical::chain_hash_hex(None, &schema1_canonical).expect("chain"),
+    };
+    let schema1_doc = record_pdf::render_envelope_detailed(&schema1_env, &schema1_fp)
+        .expect("call")
+        .expect("rendered schema 1");
+    assert!(schema1_doc.bytes.starts_with(b"%PDF-"));
+    assert!(schema1_doc.page_count >= 2);
 
     // Amend to v2 and confirm v1 and v2 both render and differ.
     amendments::open(
@@ -448,13 +498,15 @@ async fn renders_deterministic_immutable_pdfs_for_daily_amended_weekly_and_unico
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
-async fn pdf_http_authorization_and_offline_cli_match_byte_for_byte() {
+async fn pdf_authorization_auditing_unsupported_glyphs_and_offline_cli() {
     let fx = Fixture::new().await;
     let (daily_id, _) = fx
         .create_finalized_daily("2026-06-02", "Invented shift narrative for HTTP and CLI.")
         .await;
 
-    // Outsider is refused (403).
+    assert_eq!(fx.record_export_audit_count(daily_id).await, 0);
+
+    // Outsider is refused (403) and produces no audit event.
     let outsider_cookie = fx.cookie_header("sam.outsider").await;
     let res = fx
         .app()
@@ -473,8 +525,9 @@ async fn pdf_http_authorization_and_offline_cli_match_byte_for_byte() {
             .expect("call"),
         Err(PdfRefusal::CapabilityRequired)
     );
+    assert_eq!(fx.record_export_audit_count(daily_id).await, 0);
 
-    // Missing version / missing record return 404.
+    // Missing version / missing record return 404 and produce no audit event.
     let trainee_cookie = fx.cookie_header("riley.trainee").await;
     let missing_ver = fx
         .app()
@@ -499,8 +552,9 @@ async fn pdf_http_authorization_and_offline_cli_match_byte_for_byte() {
         .await
         .expect("resp");
     assert_eq!(missing_rec.status(), StatusCode::NOT_FOUND);
+    assert_eq!(fx.record_export_audit_count(daily_id).await, 0);
 
-    // Trainee downloads their own finalized record PDF.
+    // Trainee downloads their own finalized record PDF -> 200 OK + audited once.
     let ok = fx
         .app()
         .oneshot(
@@ -530,6 +584,33 @@ async fn pdf_http_authorization_and_offline_cli_match_byte_for_byte() {
         .to_bytes()
         .to_vec();
     assert!(http_bytes.starts_with(b"%PDF-"));
+    assert_eq!(
+        fx.record_export_audit_count(daily_id).await,
+        1,
+        "successful PDF download must record one record_exported audit event"
+    );
+
+    // Unsupported script (outside bundled font coverage) fails closed with 422
+    // rather than silently emitting missing-glyph boxes, and writes no audit event.
+    let (uncovered_id, _) = fx
+        .create_finalized_daily("2026-06-03", "Invented note with CJK: 日本語.")
+        .await;
+    let uncovered_resp = fx
+        .app()
+        .oneshot(
+            Request::get(format!("/api/drafts/{uncovered_id}/versions/1/pdf"))
+                .header(COOKIE, &trainee_cookie)
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(uncovered_resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        fx.record_export_audit_count(uncovered_id).await,
+        0,
+        "refused unsupported-glyph render must not be audited"
+    );
 
     // Export an archive and render offline via `consolebook-server export pdf` (no DB!).
     let archive = record_export::export_at(
@@ -557,7 +638,8 @@ async fn pdf_http_authorization_and_offline_cli_match_byte_for_byte() {
         .expect("run cli");
     assert!(
         output.status.success(),
-        "cli failed: {}",
+        "cli failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
     let cli_pdf = fs::read(out_dir.join(format!("consolebook-record-{daily_id}-v1.pdf")))
@@ -567,22 +649,206 @@ async fn pdf_http_authorization_and_offline_cli_match_byte_for_byte() {
         "offline CLI export pdf must match HTTP PDF byte-for-byte"
     );
 
-    // Tampered archive is refused before rendering.
-    let bad_zip = cli_dir.path().join("tampered.zip");
-    let mut corrupt = archive.bytes.clone();
-    if let Some(last) = corrupt.last_mut() {
-        *last ^= 0xff;
-    }
-    fs::write(&bad_zip, &corrupt).expect("write bad zip");
+    // Valid ZIP archive whose internal record.json was altered (valid ZIP CRC,
+    // mismatched content_hash) must be refused before rendering.
+    let tampered_zip = cli_dir.path().join("tampered-content.zip");
+    fs::write(&tampered_zip, repack_with_altered_record(&archive.bytes)).expect("write tampered");
     let bad_out = Command::new(env!("CARGO_BIN_EXE_consolebook-server"))
         .args(["export", "pdf"])
-        .arg(&bad_zip)
+        .arg(&tampered_zip)
         .arg("--output")
         .arg(cli_dir.path().join("bad-out"))
         .output()
         .expect("run bad cli");
     assert!(
         !bad_out.status.success(),
-        "tampered archive must fail closed"
+        "valid ZIP with altered record.json must fail closed"
     );
+}
+
+#[tokio::test]
+async fn disposed_record_pdf_never_discloses_existence_to_unauthorized_callers() {
+    let fx = Fixture::new().await;
+
+    // Seed a real disposed-record tombstone directly on the trainee's enrollment
+    // (record_id = 777, version_count = 2) to test all three authorization/version outcomes.
+    let policy_id: i64 = sqlx::query_scalar(
+        "INSERT INTO retention_policy
+            (record_class, version_number, authority, retention_trigger, retention_days, action, reason, created_by, created_at)
+         VALUES ('daily_report', 1, 'Invented schedule', 'finalized_at', 30, 'destroy', 'Invented test schedule', ?1, 1700000000)
+         RETURNING id",
+    )
+    .bind(fx.coordinator_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("policy");
+    let run_id: i64 = sqlx::query_scalar(
+        "INSERT INTO disposition_run
+            (actor_user_id, confirmation_digest, authority_reference, reason_code, method, state, started_at, completed_at)
+         VALUES (?1, '0000000000000000000000000000000000000000000000000000000000000000', 'Invented schedule', 'scheduled_retention_elapsed', 'lawful_destruction', 'completed', 1700000000, 1700000001)
+         RETURNING id",
+    )
+    .bind(fx.coordinator_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("run");
+    sqlx::query(
+        "INSERT INTO disposition_event
+            (disposition_run_id, evaluation_record_id, enrollment_id, record_class,
+             record_policy_id, version_count, earliest_finalized_at, latest_finalized_at,
+             hashes_retained, actor_user_id, authority_reference, reason_code, method, outcome, disposed_at)
+         VALUES (?1, 777, ?2, 'daily_report', ?3, 2, 1690000000, 1690000100, 1, ?4, 'Invented schedule', 'scheduled_retention_elapsed', 'lawful_destruction', 'disposed', 1700000001)",
+    )
+    .bind(run_id)
+    .bind(fx.enrollment_id)
+    .bind(policy_id)
+    .bind(fx.coordinator_id)
+    .execute(&fx.pool)
+    .await
+    .expect("disposition event");
+
+    // Unauthorized caller gets 404 no_such_record (identical to nonexistent ID 888).
+    let outsider_cookie = fx.cookie_header("sam.outsider").await;
+    let unauth = fx
+        .app()
+        .oneshot(
+            Request::get("/api/drafts/777/versions/1/pdf")
+                .header(COOKIE, &outsider_cookie)
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(unauth.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        record_pdf::render_version(&fx.pool, fx.outsider_id, 777, 1)
+            .await
+            .expect("call"),
+        Err(PdfRefusal::NoSuchRecord)
+    );
+
+    // Authorized caller (trainee) gets 410 Gone for version 1..=2 and 404 for version 3.
+    let trainee_cookie = fx.cookie_header("riley.trainee").await;
+    let gone = fx
+        .app()
+        .oneshot(
+            Request::get("/api/drafts/777/versions/2/pdf")
+                .header(COOKIE, &trainee_cookie)
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(gone.status(), StatusCode::GONE);
+
+    let out_of_range = fx
+        .app()
+        .oneshot(
+            Request::get("/api/drafts/777/versions/3/pdf")
+                .header(COOKIE, &trainee_cookie)
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(out_of_range.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn stored_hash_and_envelope_identity_corruption_fails_closed() {
+    let fx = Fixture::new().await;
+    let (daily_id, _) = fx
+        .create_finalized_daily(
+            "2026-06-04",
+            "Invented shift narrative for corruption check.",
+        )
+        .await;
+
+    // Drop the immutability trigger inside this isolated test DB so we can simulate
+    // direct out-of-band storage corruption on chain_hash and envelope identity.
+    sqlx::query("DROP TRIGGER IF EXISTS evaluation_version_no_update")
+        .execute(&fx.pool)
+        .await
+        .expect("drop trigger");
+
+    // 1. Corrupt chain_hash while leaving content_hash & canonical_bytes intact.
+    sqlx::query(
+        "UPDATE evaluation_version
+         SET chain_hash = 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff'
+         WHERE evaluation_record_id = ?1 AND version_number = 1",
+    )
+    .bind(daily_id)
+    .execute(&fx.pool)
+    .await
+    .expect("corrupt chain_hash");
+    let err = record_pdf::render_version(&fx.pool, fx.cto_id, daily_id, 1)
+        .await
+        .expect_err("corrupt chain_hash must fail closed");
+    assert!(
+        err.to_string().contains("chain_hash"),
+        "expected chain_hash error, got: {err}"
+    );
+    assert_eq!(fx.record_export_audit_count(daily_id).await, 0);
+
+    // 2. Replace canonical_bytes with a valid envelope claiming a different record.id
+    //    and recomputed matching hashes — identity mismatch must still fail closed.
+    let (raw,): (Vec<u8>,) = sqlx::query_as(
+        "SELECT canonical_bytes FROM evaluation_version
+         WHERE evaluation_record_id = ?1 AND version_number = 1",
+    )
+    .bind(daily_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("raw");
+    let mut val: serde_json::Value = serde_json::from_slice(&raw).expect("json");
+    val["record"]["id"] = serde_json::json!(daily_id + 100);
+    let mismatched = canonical::canonical_bytes(&val).expect("canonical");
+    let new_content = canonical::content_hash_hex(&mismatched);
+    let new_chain = canonical::chain_hash_hex(None, &mismatched).expect("chain");
+    sqlx::query(
+        "UPDATE evaluation_version
+         SET canonical_bytes = ?1, content_hash = ?2, chain_hash = ?3
+         WHERE evaluation_record_id = ?4 AND version_number = 1",
+    )
+    .bind(&mismatched)
+    .bind(&new_content)
+    .bind(&new_chain)
+    .bind(daily_id)
+    .execute(&fx.pool)
+    .await
+    .expect("corrupt identity");
+    let id_err = record_pdf::render_version(&fx.pool, fx.cto_id, daily_id, 1)
+        .await
+        .expect_err("mismatched envelope identity must fail closed");
+    assert!(
+        id_err.to_string().contains("identity"),
+        "expected identity mismatch error, got: {id_err}"
+    );
+}
+
+/// Repacks an export archive as a structurally valid ZIP whose `record.json`
+/// has one character altered inside the narrative (so ZIP CRCs are valid,
+/// testing content-hash verification rather than container damage).
+fn repack_with_altered_record(original: &[u8]) -> Vec<u8> {
+    let mut reader = ZipArchive::new(Cursor::new(original)).expect("read zip");
+    let mut out = Cursor::new(Vec::new());
+    {
+        let mut writer = ZipWriter::new(&mut out);
+        for i in 0..reader.len() {
+            let mut file = reader.by_index(i).expect("entry");
+            let name = file.name().expect("name").into_owned();
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes).expect("read");
+            if name.ends_with("/record.json") {
+                let text = String::from_utf8(bytes).expect("utf8");
+                bytes = text.replace("Invented", "Altered!").into_bytes();
+            }
+            writer
+                .start_file(&name, SimpleFileOptions::default())
+                .expect("start");
+            writer.write_all(&bytes).expect("write");
+        }
+        writer.finish().expect("finish");
+    }
+    out.into_inner()
 }
