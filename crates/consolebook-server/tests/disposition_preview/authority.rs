@@ -441,7 +441,7 @@ async fn preview_reports_controlled_copies_uncontrolled_boundaries_obligations_a
         .expect("resp");
     assert_eq!(resp.status(), StatusCode::OK);
 
-    // No destruction route is exposed in this PR.
+    // Execution HTTP route rejects an unconfirmed request lacking confirmation_digest.
     let resp = app
         .oneshot(req(
             "POST",
@@ -451,5 +451,5 @@ async fn preview_reports_controlled_copies_uncontrolled_boundaries_obligations_a
         ))
         .await
         .expect("resp");
-    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }
