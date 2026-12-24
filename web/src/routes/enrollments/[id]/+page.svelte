@@ -864,7 +864,9 @@
 			{/if}
 		</section>
 
-		<TaskSignoffsPanel {enrollmentId} bind:busy />
+		{#key detail.program_version_id}
+			<TaskSignoffsPanel {enrollmentId} bind:busy />
+		{/key}
 	{/if}
 
 	<section class="panel">
