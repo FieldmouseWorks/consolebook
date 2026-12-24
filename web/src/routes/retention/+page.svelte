@@ -4,11 +4,14 @@
     import PolicyEditor from '#lib/retention/PolicyEditor.svelte';
     import HoldEditor from '#lib/retention/HoldEditor.svelte';
     import AuthorityPanel from '#lib/retention/AuthorityPanel.svelte';
+    import DispositionAuthorityPanel from '#lib/retention/DispositionAuthorityPanel.svelte';
+    import DispositionWorkflowPanel from '#lib/retention/DispositionWorkflowPanel.svelte';
     import { instant } from '#lib/format.js';
     import type { ShellData } from '../+layout';
     let { data }: { data: ShellData } = $props();
     let canManage = $derived(data.session?.capabilities.includes('manage_retention') ?? false);
     let canGrant = $derived(data.session?.capabilities.includes('manage_users') ?? false);
+    let canDispose = $derived(data.session?.capabilities.includes('execute_disposition') ?? false);
     let policies: Policy[] = $state([]);
     let holds: Hold[] = $state([]);
     let options: ScopeOptions = $state({ enrollments: [], records: [] });
@@ -44,9 +47,10 @@
     }
 </script>
 <h1>Retention and holds</h1>
-<p class="lede">Configure your agency’s approved schedule and preserve records under holds.</p>
-<p>Disposition execution is not available in this release. Policies and hold lookup do not authorize deletion. No records are removed by these controls.</p>
-{#if canGrant}<AuthorityPanel />{/if}
+<p class="lede">Configure your agency’s approved schedule, preserve records under holds, and execute confirmed lawful disposition when authorized.</p>
+<p>Policies and holds do not authorize deletion on their own. Lawful disposition requires a separate disposition execution grant, exact-scope preview, and explicit confirmation.</p>
+{#if canGrant}<AuthorityPanel /><DispositionAuthorityPanel />{/if}
+{#if canDispose}<DispositionWorkflowPanel />{/if}
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 {#if message}<p role="status">{message}</p>{/if}
 {#if !canManage}

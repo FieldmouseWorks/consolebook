@@ -32,6 +32,19 @@ pub fn routes() -> Router<AppState> {
             "/api/retention/disposition/preview",
             post(disposition_preview),
         )
+        .route(
+            "/api/retention/disposition/candidates",
+            get(disposition_candidates),
+        )
+        .route(
+            "/api/retention/disposition/execute",
+            post(disposition_execute),
+        )
+        .route("/api/retention/disposition/runs", get(disposition_runs))
+        .route(
+            "/api/retention/disposition/runs/{id}/retry",
+            post(disposition_retry),
+        )
 }
 
 impl From<RetentionRefusal> for ApiError {
@@ -228,6 +241,58 @@ async fn disposition_preview(
 ) -> Result<Json<retention::DispositionPreview>, ApiError> {
     Ok(Json(
         retention::preview_disposition(&s.pool, u.user.id, &input, s.backups.as_deref()).await??,
+    ))
+}
+
+async fn disposition_candidates(
+    State(s): State<AppState>,
+    u: CurrentUser,
+) -> Result<Json<Vec<retention::ScopeOption>>, ApiError> {
+    Ok(Json(
+        retention::disposition_candidates(&s.pool, u.user.id).await??,
+    ))
+}
+
+async fn disposition_runs(
+    State(s): State<AppState>,
+    u: CurrentUser,
+) -> Result<Json<Vec<retention::DispositionRunSummary>>, ApiError> {
+    Ok(Json(
+        retention::list_disposition_runs(&s.pool, u.user.id).await??,
+    ))
+}
+
+async fn disposition_execute(
+    State(s): State<AppState>,
+    u: CurrentUser,
+    Json(input): Json<retention::DispositionExecutionInput>,
+) -> Result<Json<retention::DispositionExecutionReport>, ApiError> {
+    let Some(backups) = s.backups.as_deref() else {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "backups_not_configured",
+            "disposition execution requires a configured installation backup layout",
+        ));
+    };
+    Ok(Json(
+        retention::execute_disposition(&s.pool, u.user.id, &input, backups).await??,
+    ))
+}
+
+async fn disposition_retry(
+    State(s): State<AppState>,
+    u: CurrentUser,
+    Path(run_id): Path<i64>,
+) -> Result<Json<retention::DispositionExecutionReport>, ApiError> {
+    let Some(backups) = s.backups.as_deref() else {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "backups_not_configured",
+            "disposition recovery requires a configured installation backup layout",
+        ));
+    };
+    Ok(Json(
+        retention::retry_disposition_run(&s.pool, u.user.id, run_id, backups).await??,
     ))
 }
 

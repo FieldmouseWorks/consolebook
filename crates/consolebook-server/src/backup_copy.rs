@@ -69,8 +69,20 @@ pub async fn copy_snapshot(snapshot: &Path, copy_dir: &Path, keep: usize) -> Res
 
 /// [`copy_snapshot`] with an explicit [`DataDir`] so local recovery evidence
 /// (`data/instance/disposition-ledger.json` and the live database) is checked
-/// and mirrored alongside the clean copy.
+/// and mirrored alongside the clean copy under the per-installation ledger lock.
 pub async fn copy_snapshot_with_data_dir(
+    data_dir: &DataDir,
+    snapshot: &Path,
+    copy_dir: &Path,
+    keep: usize,
+) -> Result<CopyReport> {
+    let _serial = crate::disposition_recovery::acquire_installation_lock(data_dir).await?;
+    copy_snapshot_inner(Some(data_dir), snapshot, copy_dir, keep).await
+}
+
+/// Variant for callers (disposition post-commit cleanup) that already hold
+/// [`crate::disposition_recovery::installation_lock`].
+pub(crate) async fn copy_snapshot_holding_lock(
     data_dir: &DataDir,
     snapshot: &Path,
     copy_dir: &Path,
@@ -174,6 +186,7 @@ pub async fn catch_up(
     copy_dir: &Path,
     keep: usize,
 ) -> Result<Option<CopyReport>> {
+    let _serial = crate::disposition_recovery::acquire_installation_lock(data_dir).await?;
     let Some(newest) = backup::own_backups_in(&data_dir.backups())?.pop() else {
         return Ok(None);
     };
@@ -181,7 +194,7 @@ pub async fn catch_up(
         .file_name()
         .context("snapshot path has no file name")?;
     if !copy_dir.join(name).exists() {
-        return copy_snapshot_with_data_dir(data_dir, &newest, copy_dir, keep)
+        return copy_snapshot_inner(Some(data_dir), &newest, copy_dir, keep)
             .await
             .map(Some);
     }

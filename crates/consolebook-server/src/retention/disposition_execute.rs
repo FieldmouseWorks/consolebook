@@ -20,15 +20,15 @@ use sqlx::{Sqlite, SqlitePool, Transaction};
 use time::OffsetDateTime;
 
 use super::disposition_preview::{DispositionPreview, DispositionPreviewInput, build_preview};
-use super::{RetentionRefusal, authorized_write, text_problem};
+use super::{RetentionRefusal, authorized_read, authorized_write, text_problem};
 use crate::audit::{self, EventKind, Subject};
 use crate::backup_copy::BackupSettings;
-use crate::capabilities::{self, Capability};
+use crate::capabilities::Capability;
 use crate::disposition_evidence::{
     DispositionErrorCode, DispositionMethod, DispositionOutcome, DispositionReasonCode,
     DispositionRunState,
 };
-use crate::disposition_recovery::{self, EXTERNAL_COPIES_NON_GUARANTEE};
+use crate::disposition_recovery::{EXTERNAL_COPIES_NON_GUARANTEE, acquire_installation_lock};
 use crate::storage;
 
 /// Deterministic fault-injection points for crash/recovery boundary tests.
@@ -91,20 +91,21 @@ impl DispositionExecutionReport {
     }
 }
 
-/// Executes a confirmed lawful disposition at the current UTC instant.
+/// Executes a confirmed lawful disposition at the current UTC instant
+/// (sampled after acquiring the per-installation lock and write transaction so
+/// a queued request cannot accept a confirmation that expired while waiting).
 pub async fn execute_disposition(
     pool: &SqlitePool,
     actor: i64,
     input: &DispositionExecutionInput,
     backups: &BackupSettings,
 ) -> Result<Result<DispositionExecutionReport, RetentionRefusal>> {
-    let now = OffsetDateTime::now_utc().unix_timestamp();
-    execute_disposition_with_fault(
+    execute_disposition_inner(
         pool,
         actor,
         input,
         backups,
-        now,
+        None,
         DispositionExecutionFault::None,
     )
     .await
@@ -118,12 +119,12 @@ pub async fn execute_disposition_at(
     backups: &BackupSettings,
     executed_at: i64,
 ) -> Result<Result<DispositionExecutionReport, RetentionRefusal>> {
-    execute_disposition_with_fault(
+    execute_disposition_inner(
         pool,
         actor,
         input,
         backups,
-        executed_at,
+        Some(executed_at),
         DispositionExecutionFault::None,
     )
     .await
@@ -139,10 +140,23 @@ pub async fn execute_disposition_with_fault(
     executed_at: i64,
     fault: DispositionExecutionFault,
 ) -> Result<Result<DispositionExecutionReport, RetentionRefusal>> {
+    execute_disposition_inner(pool, actor, input, backups, Some(executed_at), fault).await
+}
+
+async fn execute_disposition_inner(
+    pool: &SqlitePool,
+    actor: i64,
+    input: &DispositionExecutionInput,
+    backups: &BackupSettings,
+    explicit_time: Option<i64>,
+    fault: DispositionExecutionFault,
+) -> Result<Result<DispositionExecutionReport, RetentionRefusal>> {
+    let _serial = acquire_installation_lock(&backups.data_dir).await?;
     let mut tx = match authorized_write(pool, actor, Capability::ExecuteDisposition).await? {
         Ok(tx) => tx,
         Err(refusal) => return Ok(Err(refusal)),
     };
+    let executed_at = explicit_time.unwrap_or_else(|| OffsetDateTime::now_utc().unix_timestamp());
 
     if let Some(problems) = validate_execution_input(input) {
         return storage::refuse(tx, RetentionRefusal::Invalid(problems)).await;
@@ -211,6 +225,7 @@ pub async fn execute_disposition_with_fault(
         pool,
         actor,
         run_id,
+        DispositionRunState::DbCommittedVacuumPending,
         disposed_record_ids,
         backups,
         executed_at,
@@ -231,13 +246,12 @@ pub async fn retry_disposition_run(
     run_id: i64,
     backups: &BackupSettings,
 ) -> Result<Result<DispositionExecutionReport, RetentionRefusal>> {
-    let now = OffsetDateTime::now_utc().unix_timestamp();
-    retry_disposition_run_with_fault(
+    retry_disposition_run_inner(
         pool,
         actor,
         run_id,
         backups,
-        now,
+        None,
         DispositionExecutionFault::None,
     )
     .await
@@ -252,12 +266,12 @@ pub async fn retry_disposition_run_at(
     backups: &BackupSettings,
     retried_at: i64,
 ) -> Result<Result<DispositionExecutionReport, RetentionRefusal>> {
-    retry_disposition_run_with_fault(
+    retry_disposition_run_inner(
         pool,
         actor,
         run_id,
         backups,
-        retried_at,
+        Some(retried_at),
         DispositionExecutionFault::None,
     )
     .await
@@ -273,16 +287,40 @@ pub async fn retry_disposition_run_with_fault(
     retried_at: i64,
     fault: DispositionExecutionFault,
 ) -> Result<Result<DispositionExecutionReport, RetentionRefusal>> {
-    if !capabilities::user_has(pool, actor, Capability::ExecuteDisposition).await? {
-        return Ok(Err(RetentionRefusal::CapabilityRequired));
-    }
+    retry_disposition_run_inner(pool, actor, run_id, backups, Some(retried_at), fault).await
+}
 
-    let all_runs = disposition_recovery::list_all_runs(pool).await?;
-    let Some(run) = all_runs.into_iter().find(|r| r.id == run_id) else {
-        return Ok(Err(RetentionRefusal::NoSuchDispositionRun));
+async fn retry_disposition_run_inner(
+    pool: &SqlitePool,
+    actor: i64,
+    run_id: i64,
+    backups: &BackupSettings,
+    explicit_time: Option<i64>,
+    fault: DispositionExecutionFault,
+) -> Result<Result<DispositionExecutionReport, RetentionRefusal>> {
+    let _serial = acquire_installation_lock(&backups.data_dir).await?;
+    let retried_at = explicit_time.unwrap_or_else(|| OffsetDateTime::now_utc().unix_timestamp());
+    // Check authority, run state, and disposed record IDs inside one governed
+    // read transaction (ADR 0030 §1); Phase 4 re-checks authority inside its
+    // `BEGIN IMMEDIATE` completion write transaction.
+    let mut tx = match authorized_read(pool, actor, Capability::ExecuteDisposition).await? {
+        Ok(tx) => tx,
+        Err(refusal) => return Ok(Err(refusal)),
     };
-    if run.state == DispositionRunState::Completed {
-        return Ok(Err(RetentionRefusal::DispositionAlreadyCompleted));
+
+    let state_str: Option<String> =
+        sqlx::query_scalar("SELECT state FROM disposition_run WHERE id = ?1")
+            .bind(run_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .context("reading disposition_run state")?;
+    let Some(state_str) = state_str else {
+        return storage::refuse(tx, RetentionRefusal::NoSuchDispositionRun).await;
+    };
+    let state = DispositionRunState::parse(&state_str)
+        .ok_or_else(|| anyhow::anyhow!("unknown disposition_run state: {state_str}"))?;
+    if state == DispositionRunState::Completed {
+        return storage::refuse(tx, RetentionRefusal::DispositionAlreadyCompleted).await;
     }
 
     let disposed_record_ids: Vec<i64> = sqlx::query_scalar(
@@ -291,14 +329,16 @@ pub async fn retry_disposition_run_with_fault(
          ORDER BY evaluation_record_id ASC",
     )
     .bind(run_id)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await
     .context("reading disposed record ids for disposition_run")?;
+    tx.commit().await?;
 
     let report = cleanup::drive_post_commit_steps(
         pool,
         actor,
         run_id,
+        state,
         disposed_record_ids,
         backups,
         retried_at,

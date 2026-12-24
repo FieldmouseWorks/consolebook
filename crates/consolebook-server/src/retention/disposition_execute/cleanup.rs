@@ -11,11 +11,15 @@ use super::{DispositionExecutionFault, DispositionExecutionReport};
 use crate::audit::{self, EventKind, Subject};
 use crate::backup;
 use crate::backup_copy::{self, BackupSettings};
+use crate::capabilities::{self, Capability};
 use crate::disposition_evidence::{DispositionErrorCode, DispositionRunState};
 use crate::disposition_recovery::{
     self, CopyArtifactsInventory, DispositionLedger, EXTERNAL_COPIES_NON_GUARANTEE,
     progress::find_pre_disposition_snapshots,
 };
+use crate::storage;
+
+const REVOKED_MID_CLEANUP_DETAIL: &str = "disposition execution authority was revoked before post-commit recovery completed; the database deletion remains committed and an authorized operator must retry this run";
 
 /// Drives a committed `disposition_run` from its current persisted state
 /// (`db_committed_vacuum_pending` or `copy_cleanup_pending`) through `VACUUM`,
@@ -26,17 +30,18 @@ use crate::disposition_recovery::{
 /// and returns an explicit incomplete report — never `Completed` — so an
 /// authorized operator can idempotently retry until every controlled location
 /// is verified clean.
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 pub(super) async fn drive_post_commit_steps(
     pool: &SqlitePool,
     actor: i64,
     run_id: i64,
+    initial_state: DispositionRunState,
     disposed_record_ids: Vec<i64>,
     backups: &BackupSettings,
     now: i64,
     fault: DispositionExecutionFault,
 ) -> Result<DispositionExecutionReport> {
-    let mut state = load_run_state(pool, run_id).await?;
+    let mut state = initial_state;
     let mut report = DispositionExecutionReport {
         run_id,
         state,
@@ -55,12 +60,18 @@ pub(super) async fn drive_post_commit_steps(
     if state == DispositionRunState::DbCommittedVacuumPending {
         if let Err(err) = reclaim_residual_bytes(pool, fault).await {
             let code = DispositionErrorCode::VacuumFailed;
-            disposition_recovery::record_step_failure(pool, run_id, code).await?;
+            if !record_step_failure_authorized(pool, actor, run_id, code).await? {
+                report.copy_cleanup_detail = Some(REVOKED_MID_CLEANUP_DETAIL.to_owned());
+                return Ok(report);
+            }
             report.last_error_code = Some(code);
             report.copy_cleanup_detail = Some(format!("{err:#}"));
             return Ok(report);
         }
-        disposition_recovery::advance_to_copy_cleanup_pending(pool, run_id, None).await?;
+        if !advance_to_copy_cleanup_authorized(pool, actor, run_id).await? {
+            report.copy_cleanup_detail = Some(REVOKED_MID_CLEANUP_DETAIL.to_owned());
+            return Ok(report);
+        }
         state = DispositionRunState::CopyCleanupPending;
         report.state = state;
         report.vacuum_completed = true;
@@ -75,6 +86,7 @@ pub(super) async fn drive_post_commit_steps(
         Err(err) => {
             return record_cleanup_failure(
                 pool,
+                actor,
                 run_id,
                 DispositionErrorCode::LedgerWriteFailed,
                 format!("{err:#}"),
@@ -94,6 +106,7 @@ pub(super) async fn drive_post_commit_steps(
         Err(err) => {
             return record_cleanup_failure(
                 pool,
+                actor,
                 run_id,
                 DispositionErrorCode::CleanSnapshotFailed,
                 format!("{err:#}"),
@@ -110,6 +123,7 @@ pub(super) async fn drive_post_commit_steps(
         Err(err) => {
             return record_cleanup_failure(
                 pool,
+                actor,
                 run_id,
                 DispositionErrorCode::LocalCleanupFailed,
                 format!("{err:#}"),
@@ -125,7 +139,7 @@ pub(super) async fn drive_post_commit_steps(
         match clean_off_server_copies(backups, copy_dir, &ledger, &clean_snapshot, fault).await {
             Ok(removed) => report.removed_copy_files = removed,
             Err((code, detail)) => {
-                return record_cleanup_failure(pool, run_id, code, detail, report).await;
+                return record_cleanup_failure(pool, actor, run_id, code, detail, report).await;
             }
         }
     } else {
@@ -139,6 +153,7 @@ pub(super) async fn drive_post_commit_steps(
     if !remaining_local.is_empty() {
         return record_cleanup_failure(
             pool,
+            actor,
             run_id,
             DispositionErrorCode::LocalCleanupFailed,
             format!("pre-disposition local snapshot(s) still present: {remaining_local:?}"),
@@ -147,10 +162,19 @@ pub(super) async fn drive_post_commit_steps(
         .await;
     }
 
-    // Phase 4: Atomic completion transition & minimal audit event.
-    let mut tx = crate::storage::write_tx(pool)
+    // Phase 4: Atomic completion transition & minimal audit event, re-checking
+    // `execute_disposition` authority inside the write transaction. If revoked
+    // mid-cleanup, leave the run incomplete and return an explicit incomplete
+    // report (never a 403 pre-execution refusal, because DB deletion is already
+    // committed).
+    let mut tx = storage::write_tx(pool)
         .await
         .context("starting disposition completion transaction")?;
+    if !capabilities::user_has_on(&mut tx, actor, Capability::ExecuteDisposition).await? {
+        tx.rollback().await.ok();
+        report.copy_cleanup_detail = Some(REVOKED_MID_CLEANUP_DETAIL.to_owned());
+        return Ok(report);
+    }
     disposition_recovery::mark_run_completed(&mut *tx, run_id, now).await?;
     audit::record_for_subject(
         &mut *tx,
@@ -169,24 +193,57 @@ pub(super) async fn drive_post_commit_steps(
     Ok(report)
 }
 
-async fn load_run_state(pool: &SqlitePool, run_id: i64) -> Result<DispositionRunState> {
-    let raw: String = sqlx::query_scalar("SELECT state FROM disposition_run WHERE id = ?1")
-        .bind(run_id)
-        .fetch_one(pool)
+async fn record_step_failure_authorized(
+    pool: &SqlitePool,
+    actor: i64,
+    run_id: i64,
+    code: DispositionErrorCode,
+) -> Result<bool> {
+    let mut tx = storage::write_tx(pool)
         .await
-        .context("reading disposition_run state")?;
-    DispositionRunState::parse(&raw)
-        .with_context(|| format!("unknown disposition_run state '{raw}'"))
+        .context("starting disposition failure-record transaction")?;
+    if !capabilities::user_has_on(&mut tx, actor, Capability::ExecuteDisposition).await? {
+        tx.rollback().await.ok();
+        return Ok(false);
+    }
+    disposition_recovery::record_step_failure(&mut *tx, run_id, code).await?;
+    tx.commit()
+        .await
+        .context("committing disposition failure code")?;
+    Ok(true)
+}
+
+async fn advance_to_copy_cleanup_authorized(
+    pool: &SqlitePool,
+    actor: i64,
+    run_id: i64,
+) -> Result<bool> {
+    let mut tx = storage::write_tx(pool)
+        .await
+        .context("starting disposition phase transition transaction")?;
+    if !capabilities::user_has_on(&mut tx, actor, Capability::ExecuteDisposition).await? {
+        tx.rollback().await.ok();
+        return Ok(false);
+    }
+    disposition_recovery::advance_to_copy_cleanup_pending(&mut *tx, run_id, None).await?;
+    tx.commit()
+        .await
+        .context("committing disposition copy_cleanup_pending transition")?;
+    Ok(true)
 }
 
 async fn record_cleanup_failure(
     pool: &SqlitePool,
+    actor: i64,
     run_id: i64,
     code: DispositionErrorCode,
     detail: String,
     mut report: DispositionExecutionReport,
 ) -> Result<DispositionExecutionReport> {
-    disposition_recovery::record_step_failure(pool, run_id, code).await?;
+    if !record_step_failure_authorized(pool, actor, run_id, code).await? {
+        report.copy_cleanup_detail = Some(REVOKED_MID_CLEANUP_DETAIL.to_owned());
+        return Ok(report);
+    }
     report.state = DispositionRunState::CopyCleanupPending;
     report.last_error_code = Some(code);
     report.copy_cleanup_detail = Some(detail);
@@ -465,7 +522,7 @@ async fn ensure_clean_off_server_copy(
             ));
         }
     }
-    if let Err(err) = backup_copy::copy_snapshot_with_data_dir(
+    if let Err(err) = backup_copy::copy_snapshot_holding_lock(
         &backups.data_dir,
         clean_snapshot,
         copy_dir,

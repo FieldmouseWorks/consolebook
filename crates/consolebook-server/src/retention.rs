@@ -4,6 +4,7 @@
 mod authority;
 mod disposition_execute;
 mod disposition_preview;
+mod disposition_runs;
 mod holds;
 mod policies;
 mod types;
@@ -24,6 +25,7 @@ pub use disposition_preview::{
     RecoveryObligation, UncontrolledCopyCategory, preview_disposition, preview_disposition_at,
     verify_disposition_preview, verify_disposition_preview_at,
 };
+pub use disposition_runs::{DispositionRunSummary, disposition_candidates, list_disposition_runs};
 pub use holds::{
     ScopeOption, ScopeOptions, active_holds_for_record, create_hold, list_holds, release_hold,
     replace_hold, scope_options,

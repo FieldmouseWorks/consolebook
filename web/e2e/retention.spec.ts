@@ -58,3 +58,43 @@ test('administer retention authority, policy versions, and hold history', async 
     expect(response.status()).toBe(403);
     expect((await response.json()).error).toBe('capability_required');
 });
+
+test('grant disposition authority, inspect disposition workspace, and revoke', async ({ page, setupCode }) => {
+    await page.goto('/');
+    await page.getByLabel('Setup code').fill(setupCode);
+    await page.getByLabel('Agency name').fill('Invented Disposition UI County');
+    await page.getByLabel('Administrator username').fill('avery.admin');
+    await page.getByLabel('Administrator display name').fill('Avery Admin');
+    await page.getByLabel('Administrator password').fill(testPassword());
+    await page.getByRole('button', { name: 'Initialize installation' }).click();
+    await expect(page).toHaveURL(/\/login$/);
+    await page.getByLabel('Username', { exact: true }).fill('avery.admin');
+    await page.getByLabel('Password', { exact: true }).fill(testPassword());
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('link', { name: 'Retention', exact: true }).click();
+
+    await expect(page.getByRole('heading', { name: 'Lawful disposition', exact: true })).toHaveCount(0);
+    await page
+        .getByLabel('Disposition authority user', { exact: true })
+        .selectOption({ label: 'Avery Admin (avery.admin)' });
+    await page
+        .getByLabel('Reason for disposition authority change')
+        .fill('Invented disposition officer grant');
+    await page.getByRole('button', { name: 'Save disposition authority change' }).click();
+
+    await expect(page.getByRole('heading', { name: 'Lawful disposition', exact: true })).toBeVisible();
+    await expect(page.getByText('No disposition runs have been recorded.')).toBeVisible();
+
+    await page
+        .getByLabel('Disposition authority change', { exact: true })
+        .selectOption({ label: 'Revoke disposition execution' });
+    await page
+        .getByLabel('Reason for disposition authority change')
+        .fill('Invented disposition rotation');
+    await page.getByRole('button', { name: 'Save disposition authority change' }).click();
+    await expect(page.getByRole('heading', { name: 'Lawful disposition', exact: true })).toHaveCount(0);
+
+    const runsResp = await page.request.get('/api/retention/disposition/runs');
+    expect(runsResp.status()).toBe(403);
+    expect((await runsResp.json()).error).toBe('capability_required');
+});

@@ -612,7 +612,7 @@ async fn races_against_holds_policies_scope_expiry_and_authority_fail_closed() {
         .expect("runs");
     assert_eq!(runs, 0);
 
-    // 9. Execution API is NOT exposed over HTTP in #214.
+    // 9. Execution HTTP route refuses an unconfirmed empty body with 422.
     let app = http::router(http::AppState::new(fx.pool.clone()).with_backups(backups));
     let session = support::login(app.clone(), "casey.executor", support::password()).await;
     let resp = app
@@ -627,7 +627,7 @@ async fn races_against_holds_policies_scope_expiry_and_authority_fail_closed() {
         )
         .await
         .expect("resp");
-    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }
 
 #[tokio::test]

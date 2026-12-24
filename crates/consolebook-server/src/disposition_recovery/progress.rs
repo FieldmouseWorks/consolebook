@@ -378,17 +378,20 @@ async fn list_runs_filtered(
 /// Persists a closed step error code on an incomplete `disposition_run` without
 /// changing its state (durable progress interface for `#214`). Fails closed if
 /// the run does not exist or is already `completed`.
-pub async fn record_step_failure(
-    pool: &SqlitePool,
+pub async fn record_step_failure<'e, E>(
+    executor: E,
     run_id: i64,
     error_code: DispositionErrorCode,
-) -> Result<()> {
+) -> Result<()>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
     let affected = sqlx::query(
         "UPDATE disposition_run SET last_error_code = ?1 WHERE id = ?2 AND state != 'completed'",
     )
     .bind(error_code.as_str())
     .bind(run_id)
-    .execute(pool)
+    .execute(executor)
     .await
     .context("recording disposition_run step failure")?
     .rows_affected();
@@ -401,11 +404,14 @@ pub async fn record_step_failure(
 /// Monotonically advances a `disposition_run` from `db_committed_vacuum_pending`
 /// to `copy_cleanup_pending` (durable progress interface for `#214`). Idempotent
 /// if the run is already in `copy_cleanup_pending`.
-pub async fn advance_to_copy_cleanup_pending(
-    pool: &SqlitePool,
+pub async fn advance_to_copy_cleanup_pending<'e, E>(
+    executor: E,
     run_id: i64,
     error_code: Option<DispositionErrorCode>,
-) -> Result<()> {
+) -> Result<()>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
     let affected = sqlx::query(
         "UPDATE disposition_run \
          SET state = 'copy_cleanup_pending', last_error_code = ?1 \
@@ -413,7 +419,7 @@ pub async fn advance_to_copy_cleanup_pending(
     )
     .bind(error_code.map(DispositionErrorCode::as_str))
     .bind(run_id)
-    .execute(pool)
+    .execute(executor)
     .await
     .context("advancing disposition_run to copy_cleanup_pending")?
     .rows_affected();
