@@ -7,6 +7,7 @@ use axum::http::{Request, StatusCode};
 use consolebook_server::backup_copy::BackupSettings;
 use consolebook_server::capabilities::RoleBundle;
 use consolebook_server::data_dir::DataDir;
+use consolebook_server::disposition_evidence::DispositionReasonCode;
 use consolebook_server::draft_content::{self, DraftContent, NarrativeEntry, RatingEntry};
 use consolebook_server::http::{self, AppState};
 use consolebook_server::programs::{
@@ -14,7 +15,8 @@ use consolebook_server::programs::{
     RecordType, ScaleDef, ScaleKind, VersionContent,
 };
 use consolebook_server::retention::{
-    self, PolicyInput, RecordClass, RetentionAction, RetentionTrigger,
+    self, DispositionExecutionFault, DispositionExecutionInput, DispositionPreviewInput,
+    PolicyInput, RecordClass, RetentionAction, RetentionTrigger,
 };
 use consolebook_server::training_sessions::{self, Disposition, SessionInput};
 use consolebook_server::{
@@ -239,6 +241,81 @@ async fn disposition_http_candidates_preview_execute_and_runs_enforce_authority(
         .expect("call")
         .expect("finalize");
 
+    // Also create a second unfinalized draft to prove candidates excludes drafts.
+    let draft_session_id = training_sessions::create(
+        &pool,
+        cto_id,
+        enrollment_id,
+        &SessionInput {
+            business_date: "2026-01-06".into(),
+            timezone: "America/Chicago".into(),
+            local_start: "2026-01-06T08:00".into(),
+            local_end: Some("2026-01-06T16:00".into()),
+            disposition: Some(Disposition::Completed),
+            phase_id: None,
+            trainer_user_ids: vec![cto_id],
+        },
+    )
+    .await
+    .expect("call")
+    .expect("draft session");
+    let _unfinalized_id = evaluation_drafts::create(&pool, cto_id, draft_session_id, None)
+        .await
+        .expect("call")
+        .expect("unfinalized draft");
+
+    // And a second finalized record to test incomplete-run HTTP retry recovery.
+    let retry_session_id = training_sessions::create(
+        &pool,
+        cto_id,
+        enrollment_id,
+        &SessionInput {
+            business_date: "2026-01-07".into(),
+            timezone: "America/Chicago".into(),
+            local_start: "2026-01-07T08:00".into(),
+            local_end: Some("2026-01-07T16:00".into()),
+            disposition: Some(Disposition::Completed),
+            phase_id: None,
+            trainer_user_ids: vec![cto_id],
+        },
+    )
+    .await
+    .expect("call")
+    .expect("retry session");
+    let retry_record_id = evaluation_drafts::create(&pool, cto_id, retry_session_id, None)
+        .await
+        .expect("call")
+        .expect("retry draft");
+    let retry_ws = evaluation_drafts::workspace(&pool, cto_id, retry_record_id)
+        .await
+        .expect("call")
+        .expect("retry ws");
+    let retry_rev = draft_content::save(
+        &pool,
+        cto_id,
+        retry_record_id,
+        retry_ws.detail.revision,
+        &DraftContent {
+            ratings: vec![RatingEntry {
+                form_competency_id: retry_ws.form.competencies[0].form_competency_id,
+                value: Some(4),
+                not_observed: false,
+                modifier_ids: Vec::new(),
+            }],
+            narratives: vec![NarrativeEntry {
+                form_narrative_id: retry_ws.form.narratives[0].form_narrative_id,
+                text: "Invented shift note for incomplete-run retry.".into(),
+            }],
+        },
+    )
+    .await
+    .expect("call")
+    .expect("retry save");
+    finalization::finalize(&pool, coordinator_id, retry_record_id, retry_rev)
+        .await
+        .expect("call")
+        .expect("retry finalize");
+
     // Configure immediate (0-day) destroy policy for daily_report so the record
     // is eligible immediately at wall-clock time without mutating timestamps.
     retention::set_authority(&pool, admin_id, admin_id, true, "Invented custodian")
@@ -262,10 +339,10 @@ async fn disposition_http_candidates_preview_execute_and_runs_enforce_authority(
     .expect("call")
     .expect("policy");
 
-    let app = http::router(AppState::new(pool.clone()).with_backups(backups));
+    let app = http::router(AppState::new(pool.clone()).with_backups(backups.clone()));
     let coord_cookie = support::login(app.clone(), "casey.coord", support::password()).await;
 
-    // Without execute_disposition authority, candidates & runs return 403.
+    // Without execute_disposition authority, all four endpoints return 403.
     let (status, body) = send(
         app.clone(),
         "GET",
@@ -287,6 +364,33 @@ async fn disposition_http_candidates_preview_execute_and_runs_enforce_authority(
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
+    let (status, _) = send(
+        app.clone(),
+        "POST",
+        "/api/retention/disposition/execute",
+        &coord_cookie,
+        Some(serde_json::json!({
+            "record_ids": [record_id],
+            "confirmation_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+            "expires_at": 2_000_000_000,
+            "authority_reference": "INVENTED-DISP-0D",
+            "reason_code": "scheduled_retention_elapsed",
+            "retain_version_hashes": true
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, _) = send(
+        app.clone(),
+        "POST",
+        "/api/retention/disposition/runs/1/retry",
+        &coord_cookie,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
     // Grant execute_disposition to coordinator (who does NOT hold manage_retention).
     retention::set_disposition_authority(
         &pool,
@@ -299,6 +403,7 @@ async fn disposition_http_candidates_preview_execute_and_runs_enforce_authority(
     .expect("call")
     .expect("grant disp");
 
+    // Candidates includes the 2 finalized records and excludes the unfinalized draft.
     let (status, candidates) = send(
         app.clone(),
         "GET",
@@ -308,8 +413,13 @@ async fn disposition_http_candidates_preview_execute_and_runs_enforce_authority(
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(candidates.as_array().expect("array").len(), 1);
-    assert_eq!(candidates[0]["id"], record_id);
+    let cand_ids: Vec<i64> = candidates
+        .as_array()
+        .expect("array")
+        .iter()
+        .map(|item| item["id"].as_i64().expect("id"))
+        .collect();
+    assert_eq!(cand_ids, vec![record_id, retry_record_id]);
 
     // Preview over HTTP.
     let (status, preview) = send(
@@ -342,10 +452,10 @@ async fn disposition_http_candidates_preview_execute_and_runs_enforce_authority(
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(stale["error"], "stale_confirmation");
 
-    // Unconfigured backup layout fails closed with 503 backups_not_configured.
+    // Unconfigured backup layout fails closed with 503 on BOTH execute and retry.
     let app_no_backups = http::router(AppState::new(pool.clone()));
     let (status, no_bak) = send(
-        app_no_backups,
+        app_no_backups.clone(),
         "POST",
         "/api/retention/disposition/execute",
         &coord_cookie,
@@ -361,6 +471,17 @@ async fn disposition_http_candidates_preview_execute_and_runs_enforce_authority(
     .await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(no_bak["error"], "backups_not_configured");
+
+    let (status, no_bak_retry) = send(
+        app_no_backups,
+        "POST",
+        "/api/retention/disposition/runs/1/retry",
+        &coord_cookie,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(no_bak_retry["error"], "backups_not_configured");
 
     // Confirmed execution over HTTP completes cleanly.
     let (status, exec_report) = send(
@@ -382,7 +503,7 @@ async fn disposition_http_candidates_preview_execute_and_runs_enforce_authority(
     assert_eq!(exec_report["state"], "completed");
     let run_id = exec_report["run_id"].as_i64().expect("run_id");
 
-    // Run history shows the completed run, and candidates is now empty.
+    // Run history shows the completed run, and candidates excludes the disposed record.
     let (status, runs) = send(
         app.clone(),
         "GET",
@@ -396,6 +517,23 @@ async fn disposition_http_candidates_preview_execute_and_runs_enforce_authority(
     assert_eq!(runs[0]["id"], run_id);
     assert_eq!(runs[0]["state"], "completed");
     assert_eq!(runs[0]["disposed_record_count"], 1);
+
+    let (status, after_candidates) = send(
+        app.clone(),
+        "GET",
+        "/api/retention/disposition/candidates",
+        &coord_cookie,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let after_ids: Vec<i64> = after_candidates
+        .as_array()
+        .expect("array")
+        .iter()
+        .map(|item| item["id"].as_i64().expect("id"))
+        .collect();
+    assert_eq!(after_ids, vec![retry_record_id]);
 
     // Retrying a completed run refuses with 409 disposition_already_completed.
     let (status, retry_done) = send(
@@ -411,7 +549,7 @@ async fn disposition_http_candidates_preview_execute_and_runs_enforce_authority(
 
     // Retrying a nonexistent run refuses with 404 no_such_disposition_run.
     let (status, retry_missing) = send(
-        app,
+        app.clone(),
         "POST",
         "/api/retention/disposition/runs/99999/retry",
         &coord_cookie,
@@ -420,4 +558,102 @@ async fn disposition_http_candidates_preview_execute_and_runs_enforce_authority(
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(retry_missing["error"], "no_such_disposition_run");
+
+    // Incomplete run recovery: commit second record with AfterDbCommitBeforeVacuum,
+    // verify revocation blocks retry, re-grant, then recover cleanly via HTTP retry.
+    let retry_preview = retention::preview_disposition(
+        &pool,
+        coordinator_id,
+        &DispositionPreviewInput {
+            record_ids: vec![retry_record_id],
+        },
+        Some(&backups),
+    )
+    .await
+    .expect("call")
+    .expect("preview");
+    let incomplete = retention::execute_disposition_with_fault(
+        &pool,
+        coordinator_id,
+        &DispositionExecutionInput {
+            record_ids: vec![retry_record_id],
+            confirmation_digest: retry_preview.confirmation_digest,
+            expires_at: retry_preview.expires_at,
+            authority_reference: "INVENTED-DISP-0D".into(),
+            reason_code: DispositionReasonCode::ScheduledRetentionElapsed,
+            retain_version_hashes: true,
+        },
+        &backups,
+        retry_preview.evaluated_at,
+        DispositionExecutionFault::AfterDbCommitBeforeVacuum,
+    )
+    .await
+    .expect("call")
+    .expect("incomplete");
+    assert_eq!(
+        incomplete.state,
+        consolebook_server::disposition_evidence::DispositionRunState::DbCommittedVacuumPending
+    );
+
+    // Revoking execute_disposition blocks retry inside the governed transaction.
+    retention::set_disposition_authority(
+        &pool,
+        admin_id,
+        coordinator_id,
+        false,
+        "Invented temporary suspension",
+    )
+    .await
+    .expect("call")
+    .expect("revoke");
+    let (status, revoked_retry) = send(
+        app.clone(),
+        "POST",
+        &format!(
+            "/api/retention/disposition/runs/{}/retry",
+            incomplete.run_id
+        ),
+        &coord_cookie,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(revoked_retry["error"], "capability_required");
+
+    // Re-grant and finish recovery cleanly over HTTP.
+    retention::set_disposition_authority(
+        &pool,
+        admin_id,
+        coordinator_id,
+        true,
+        "Invented reinstatement",
+    )
+    .await
+    .expect("call")
+    .expect("re-grant");
+    let (status, recovered) = send(
+        app.clone(),
+        "POST",
+        &format!(
+            "/api/retention/disposition/runs/{}/retry",
+            incomplete.run_id
+        ),
+        &coord_cookie,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "recovered: {recovered:#}");
+    assert_eq!(recovered["state"], "completed");
+
+    // Candidates is now completely empty.
+    let (status, final_candidates) = send(
+        app,
+        "GET",
+        "/api/retention/disposition/candidates",
+        &coord_cookie,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(final_candidates, serde_json::json!([]));
 }

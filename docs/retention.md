@@ -1,19 +1,29 @@
 # Retention administration
 
-Consolebook currently supports versioned retention policy configuration and
-attributed record holds. **Disposition execution is not available yet.** Saving
-a policy, releasing a hold, or checking holds does not delete records or prove
-that destruction is authorized. The remaining workflow is tracked in
-[#64](https://github.com/FieldmouseWorks/consolebook/issues/64).
+Consolebook supports versioned retention policy configuration, attributed
+record holds, and confirmed lawful disposition (ADR 0020; ADR 0030). Saving a
+policy, releasing a hold, or checking holds never deletes records on its own;
+lawful disposition requires a separate `execute_disposition` grant, an
+exact-scope preview, and explicit operator confirmation.
 
 ## Assign an operator
 
-A user with `manage_users` opens **Retention → Retention authority**, selects
-an existing user, records a reason, and explicitly grants retention
-administration. No role receives this permission automatically. The same
-control revokes it and preserves the attribution history. The permission
-allows installation-wide policy and hold metadata access; grant it accordingly.
-It does not grant destruction authority.
+A user with `manage_users` opens **Retention → Retention authority** to grant
+or revoke policy and hold administration (`manage_retention`), and **Retention
+→ Disposition execution authority** to grant or revoke disposition execution
+(`execute_disposition`). Neither grant is assigned automatically to any role,
+and holding one does not grant the other. Every change records an immutable
+attribution trail.
+
+## Preview, confirm, and recover disposition
+
+An operator holding `execute_disposition` selects retained finalized records
+under **Retention → Lawful disposition**, runs an exact-scope preview, inspects
+eligibility verdicts, blockers, version hashes, policy versions, controlled
+copy inventory, uncontrolled-copy disclosures, and recovery obligations, and
+explicitly confirms before executing. If post-commit cleanup (`VACUUM`,
+recovery ledger sync, clean snapshot, or controlled copy cleanup) fails, the
+run remains incomplete and can be retried idempotently from the runs list.
 
 ## Record the approved schedule
 

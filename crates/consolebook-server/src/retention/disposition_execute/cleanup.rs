@@ -11,11 +11,14 @@ use super::{DispositionExecutionFault, DispositionExecutionReport};
 use crate::audit::{self, EventKind, Subject};
 use crate::backup;
 use crate::backup_copy::{self, BackupSettings};
+use crate::capabilities::{self, Capability};
 use crate::disposition_evidence::{DispositionErrorCode, DispositionRunState};
 use crate::disposition_recovery::{
     self, CopyArtifactsInventory, DispositionLedger, EXTERNAL_COPIES_NON_GUARANTEE,
     progress::find_pre_disposition_snapshots,
 };
+use crate::retention::RetentionRefusal;
+use crate::storage;
 
 /// Drives a committed `disposition_run` from its current persisted state
 /// (`db_committed_vacuum_pending` or `copy_cleanup_pending`) through `VACUUM`,
@@ -35,7 +38,7 @@ pub(super) async fn drive_post_commit_steps(
     backups: &BackupSettings,
     now: i64,
     fault: DispositionExecutionFault,
-) -> Result<DispositionExecutionReport> {
+) -> Result<std::result::Result<DispositionExecutionReport, RetentionRefusal>> {
     let mut state = load_run_state(pool, run_id).await?;
     let mut report = DispositionExecutionReport {
         run_id,
@@ -58,7 +61,7 @@ pub(super) async fn drive_post_commit_steps(
             disposition_recovery::record_step_failure(pool, run_id, code).await?;
             report.last_error_code = Some(code);
             report.copy_cleanup_detail = Some(format!("{err:#}"));
-            return Ok(report);
+            return Ok(Ok(report));
         }
         disposition_recovery::advance_to_copy_cleanup_pending(pool, run_id, None).await?;
         state = DispositionRunState::CopyCleanupPending;
@@ -73,14 +76,14 @@ pub(super) async fn drive_post_commit_steps(
             ledger
         }
         Err(err) => {
-            return record_cleanup_failure(
+            return Ok(Ok(record_cleanup_failure(
                 pool,
                 run_id,
                 DispositionErrorCode::LedgerWriteFailed,
                 format!("{err:#}"),
                 report,
             )
-            .await;
+            .await?));
         }
     };
 
@@ -92,14 +95,14 @@ pub(super) async fn drive_post_commit_steps(
             path
         }
         Err(err) => {
-            return record_cleanup_failure(
+            return Ok(Ok(record_cleanup_failure(
                 pool,
                 run_id,
                 DispositionErrorCode::CleanSnapshotFailed,
                 format!("{err:#}"),
                 report,
             )
-            .await;
+            .await?));
         }
     };
 
@@ -108,14 +111,14 @@ pub(super) async fn drive_post_commit_steps(
     match clean_local_artifacts(backups, &ledger, &clean_snapshot, fault).await {
         Ok(removed) => report.removed_local_files = removed,
         Err(err) => {
-            return record_cleanup_failure(
+            return Ok(Ok(record_cleanup_failure(
                 pool,
                 run_id,
                 DispositionErrorCode::LocalCleanupFailed,
                 format!("{err:#}"),
                 report,
             )
-            .await;
+            .await?));
         }
     }
 
@@ -125,7 +128,10 @@ pub(super) async fn drive_post_commit_steps(
         match clean_off_server_copies(backups, copy_dir, &ledger, &clean_snapshot, fault).await {
             Ok(removed) => report.removed_copy_files = removed,
             Err((code, detail)) => {
-                return record_cleanup_failure(pool, run_id, code, detail, report).await;
+                return Ok(Ok(record_cleanup_failure(
+                    pool, run_id, code, detail, report,
+                )
+                .await?));
             }
         }
     } else {
@@ -137,20 +143,25 @@ pub(super) async fn drive_post_commit_steps(
     let remaining_local =
         find_pre_disposition_snapshots(&backups.data_dir.backups(), &ledger).await?;
     if !remaining_local.is_empty() {
-        return record_cleanup_failure(
+        return Ok(Ok(record_cleanup_failure(
             pool,
             run_id,
             DispositionErrorCode::LocalCleanupFailed,
             format!("pre-disposition local snapshot(s) still present: {remaining_local:?}"),
             report,
         )
-        .await;
+        .await?));
     }
 
-    // Phase 4: Atomic completion transition & minimal audit event.
-    let mut tx = crate::storage::write_tx(pool)
+    // Phase 4: Atomic completion transition & minimal audit event, re-checking
+    // `execute_disposition` authority inside the write transaction so a mid-run
+    // revocation cannot mark a run completed under stale authority.
+    let mut tx = storage::write_tx(pool)
         .await
         .context("starting disposition completion transaction")?;
+    if !capabilities::user_has_on(&mut tx, actor, Capability::ExecuteDisposition).await? {
+        return storage::refuse(tx, RetentionRefusal::CapabilityRequired).await;
+    }
     disposition_recovery::mark_run_completed(&mut *tx, run_id, now).await?;
     audit::record_for_subject(
         &mut *tx,
@@ -166,7 +177,7 @@ pub(super) async fn drive_post_commit_steps(
 
     report.state = DispositionRunState::Completed;
     report.last_error_code = None;
-    Ok(report)
+    Ok(Ok(report))
 }
 
 async fn load_run_state(pool: &SqlitePool, run_id: i64) -> Result<DispositionRunState> {

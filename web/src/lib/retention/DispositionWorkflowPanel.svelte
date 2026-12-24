@@ -9,6 +9,8 @@
         listDispositionRuns,
         previewDisposition,
         retryDispositionRun,
+        triggerLabels,
+        type CopyDirectoryInventory,
         type DispositionExecutionReport,
         type DispositionPreview,
         type DispositionReasonCode,
@@ -21,6 +23,7 @@
     let runs: DispositionRunSummary[] = $state([]);
     let selectedIds: number[] = $state([]);
     let preview: DispositionPreview | null = $state(null);
+    let previewedRecordIds: number[] = $state([]);
     let report: DispositionExecutionReport | null = $state(null);
 
     let authorityReference = $state('');
@@ -39,6 +42,19 @@
             : 'The server could not be reached.';
     }
 
+    function formatCopyDir(label: string, dir: CopyDirectoryInventory): string {
+        if (!dir.reachable) {
+            return `${label}: unreachable (${dir.error ?? 'inspect failed'})`;
+        }
+        return `${label}: ${dir.files.length} file(s)`;
+    }
+
+    function invalidatePreview() {
+        preview = null;
+        previewedRecordIds = [];
+        acknowledged = false;
+    }
+
     async function reload() {
         const [cand, runList] = await Promise.all([
             listDispositionCandidates(),
@@ -47,6 +63,7 @@
         candidates = cand;
         runs = runList;
         selectedIds = selectedIds.filter((id) => cand.some((c) => c.id === id));
+        invalidatePreview();
         loaded = true;
     }
 
@@ -58,8 +75,7 @@
     });
 
     function toggleCandidate(id: number) {
-        preview = null;
-        acknowledged = false;
+        invalidatePreview();
         if (selectedIds.includes(id)) {
             selectedIds = selectedIds.filter((item) => item !== id);
         } else {
@@ -70,15 +86,17 @@
     async function runPreview(event: SubmitEvent) {
         event.preventDefault();
         if (selectedIds.length === 0) return;
+        const snapshotIds = [...selectedIds];
         busy = true;
         error = '';
         message = '';
         report = null;
-        acknowledged = false;
+        invalidatePreview();
         try {
-            preview = await previewDisposition(selectedIds);
+            preview = await previewDisposition(snapshotIds);
+            previewedRecordIds = snapshotIds;
         } catch (err) {
-            preview = null;
+            invalidatePreview();
             error = describe(err);
         } finally {
             busy = false;
@@ -87,21 +105,21 @@
 
     async function runExecute(event: SubmitEvent) {
         event.preventDefault();
-        if (!preview || !preview.eligible || !acknowledged) return;
+        if (!preview || !preview.eligible || !acknowledged || previewedRecordIds.length === 0) {
+            return;
+        }
         busy = true;
         error = '';
         message = '';
         try {
             report = await executeDisposition({
-                record_ids: selectedIds,
+                record_ids: [...previewedRecordIds],
                 confirmation_digest: preview.confirmation_digest,
                 expires_at: preview.expires_at,
                 authority_reference: authorityReference,
                 reason_code: reasonCode,
                 retain_version_hashes: retainVersionHashes
             });
-            preview = null;
-            acknowledged = false;
             authorityReference = '';
             await reload();
             message =
@@ -109,6 +127,14 @@
                     ? `Disposition run #${report.run_id} completed.`
                     : `Disposition run #${report.run_id} committed to SQLite; post-commit cleanup is pending (${report.state}).`;
         } catch (err) {
+            if (
+                err instanceof ApiError &&
+                (err.code === 'stale_confirmation' ||
+                    err.code === 'confirmation_expired' ||
+                    err.code === 'disposition_not_eligible')
+            ) {
+                invalidatePreview();
+            }
             error = describe(err);
         } finally {
             busy = false;
@@ -119,6 +145,7 @@
         busy = true;
         error = '';
         message = '';
+        invalidatePreview();
         try {
             report = await retryDispositionRun(runId);
             await reload();
@@ -201,6 +228,26 @@
                                 .acknowledgments} acknowledgment(s) · {target.dependencies
                                 .amendments} amendment(s)
                         </p>
+                        {#if target.policy !== null}
+                            <p class="small-note">
+                                Policy v{target.policy.version_number} ({target.policy.authority}) ·
+                                {target.policy.action === 'retain'
+                                    ? 'Retain'
+                                    : `Destroy after ${target.policy.retention_days} day(s) from ${triggerLabels[target.policy.retention_trigger].toLowerCase()}`}
+                            </p>
+                        {:else}
+                            <p class="small-note">Policy: none configured.</p>
+                        {/if}
+                        {#if target.versions.length > 0}
+                            <ul class="version-list">
+                                {#each target.versions as ver}
+                                    <li>
+                                        v{ver.version_number} ({instant(ver.finalized_at)}):
+                                        <code>{ver.content_hash}</code>
+                                    </li>
+                                {/each}
+                            </ul>
+                        {/if}
                         {#if target.blockers.length > 0}
                             <ul class="blockers">
                                 {#each target.blockers as blocker}
@@ -213,11 +260,25 @@
 
                 {#if preview.controlled_copies.status === 'inspected'}
                     <p class="small-note">
-                        Controlled copies: {preview.controlled_copies.local_backups.files.length}
-                        local backup(s), {preview.controlled_copies.local_exports.files.length}
-                        local export(s){preview.controlled_copies.off_server_copy_dir
-                            ? `, ${preview.controlled_copies.off_server_copy_dir.files.length} off-server copy file(s)`
+                        Controlled copies:
+                        {formatCopyDir('local backups', preview.controlled_copies.local_backups)};
+                        {formatCopyDir('local exports', preview.controlled_copies.local_exports)}{preview
+                            .controlled_copies.off_server_copy_dir
+                            ? `; ${formatCopyDir('off-server copies', preview.controlled_copies.off_server_copy_dir)}`
                             : ''}.
+                    </p>
+                {:else}
+                    <p class="small-note">
+                        Controlled copies: backup layout not configured on this server (execution
+                        unavailable).
+                    </p>
+                {/if}
+                {#if preview.recovery_obligations.length > 0}
+                    <p class="small-note">
+                        Recovery obligations:
+                        {preview.recovery_obligations
+                            .map((item) => item.replaceAll('_', ' '))
+                            .join(' · ')}.
                     </p>
                 {/if}
                 <p class="small-note quiet">
@@ -358,6 +419,12 @@
         border-top: 1px solid light-dark(#d8dce3, #303642);
         margin-top: 0.75rem;
         padding-top: 0.5rem;
+        overflow-wrap: anywhere;
+    }
+    .version-list {
+        margin: 0.35rem 0;
+        padding-left: 1.25rem;
+        font-size: 0.8rem;
         overflow-wrap: anywhere;
     }
     .blockers {

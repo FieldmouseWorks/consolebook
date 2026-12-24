@@ -40,6 +40,18 @@ export interface DispositionBlocker {
     [key: string]: unknown;
 }
 
+export interface DispositionPolicySummary {
+    id: number;
+    record_class: RecordClass;
+    version_number: number;
+    authority: string;
+    retention_trigger: RetentionTrigger;
+    retention_days: number;
+    action: RetentionAction;
+    trigger_at: number | null;
+    eligible_at: number | null;
+}
+
 export interface DispositionTargetPreview {
     record_id: number;
     enrollment_id: number;
@@ -52,6 +64,7 @@ export interface DispositionTargetPreview {
         draft_snapshots: number;
         review_decisions: number;
     };
+    policy: DispositionPolicySummary | null;
     active_holds: { id: number; kind: HoldKind; authority: string; reason: string }[];
     referencing_summary_ids: number[];
     blockers: DispositionBlocker[];

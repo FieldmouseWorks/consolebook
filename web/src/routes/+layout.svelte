@@ -56,7 +56,7 @@
 					{/if}
 				</a>
 				<a href="/programs" aria-current={current('/programs')}>Programs</a>
-				{#if can('manage_retention') || can('manage_users')}
+				{#if can('manage_retention') || can('manage_users') || can('execute_disposition')}
 					<a href="/retention" aria-current={current('/retention')}>Retention</a>
 				{/if}
 				{#if can('view_own_records')}
