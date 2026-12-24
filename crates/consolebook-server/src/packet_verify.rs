@@ -1,14 +1,17 @@
-//! Trainee-packet verification (ADR 0015; docs/formats/trainee-packet.md).
+//! Trainee-packet verification (ADR 0015; ADR 0030 §10; docs/formats/trainee-packet.md).
 //!
 //! `export_verify` dispatches here when an archive's manifest names the
-//! packet format. The unit checks are the record export's, shared
-//! through `export_verify`; this module owns what a packet adds: the
-//! trainee scope of every unit, the lineage being whole, and the
-//! documents — present, hashing to the manifest, canonical, of their
-//! kind's typed shape, in their mandated order, obeying the cross-member
-//! rules the stored tables impose, referring only to versions the packet
-//! carries, and agreeing with one another about the record lineage and
-//! the enrollment's pin history.
+//! packet format (v1 compatibility and v2 disposition-aware packets). The
+//! unit checks are the record export's, shared through `export_verify`; this
+//! module owns what a packet adds: the trainee scope of every unit, the
+//! lineage being whole, pinned summary-daily dependency integrity, embedded
+//! disposition evidence checks (`disposition`), and the documents — present,
+//! hashing to the manifest, canonical, of their kind's typed shape, in their
+//! mandated order, obeying the cross-member rules the stored tables impose,
+//! referring only to versions the packet carries, and agreeing with one
+//! another about the record lineage and the enrollment's pin history.
+
+mod disposition;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,19 +20,56 @@ use serde_json::Value;
 use crate::canonical;
 use crate::export_verify::{
     ArchiveKind, ArchiveReport, DocumentReport, Finding, PredecessorLink, is_lowercase_hex_hash,
-    unlisted_entries, verify_units,
+    unlisted_entries, verify_embedded_disposition_evidence, verify_units,
 };
 use crate::lifecycle::EnrollmentEventKind;
 use crate::record_envelope;
 use crate::record_export::{ARCHIVE_MANIFEST_PATH, RECORD_FILE, UnitEntry, canonical_json};
 use crate::trainee_packet::{
     AcknowledgmentDoc, AmendmentDoc, DocumentEntry, DocumentKind, EnrollmentDocument,
-    EnrollmentEventDoc, PacketManifest, PhaseEventDoc, SignoffDoc, VersionRef,
+    EnrollmentEventDoc, PacketManifest, PacketManifestV1, PhaseEventDoc, SignoffDoc, VersionRef,
     signoff_shape_errors,
 };
 use crate::zip_container::{Archive, read_entry};
 
-pub(crate) fn verify_packet(
+/// Verifies a legacy format-version 1 trainee packet (no disposition
+/// evidence support; preserved for compatibility under ADR 0030 §10).
+pub(crate) fn verify_packet_v1(
+    archive: &mut Archive<'_>,
+    names: &[String],
+    manifest_bytes: &[u8],
+    report: &mut ArchiveReport,
+) {
+    report.kind = Some(ArchiveKind::TraineePacket);
+    let manifest: PacketManifestV1 = match serde_json::from_slice(manifest_bytes) {
+        Ok(manifest) => manifest,
+        Err(err) => {
+            report.findings.push(Finding::ArchiveManifestUnreadable {
+                detail: err.to_string(),
+            });
+            return;
+        }
+    };
+    if canonical_json(&manifest).ok().as_deref() != Some(manifest_bytes) {
+        report.findings.push(Finding::ManifestNotCanonical {
+            path: ARCHIVE_MANIFEST_PATH.to_owned(),
+        });
+    }
+    let normalized = PacketManifest {
+        format: manifest.format,
+        format_version: manifest.format_version,
+        installation_id: manifest.installation_id,
+        exported_at: manifest.exported_at,
+        enrollment: manifest.enrollment,
+        units: manifest.units,
+        documents: manifest.documents,
+        disposition_evidence: None,
+    };
+    verify_packet_body(archive, names, &normalized, report);
+}
+
+/// Verifies a format-version 2 disposition-aware trainee packet.
+pub(crate) fn verify_packet_v2(
     archive: &mut Archive<'_>,
     names: &[String],
     manifest_bytes: &[u8],
@@ -50,6 +90,15 @@ pub(crate) fn verify_packet(
             path: ARCHIVE_MANIFEST_PATH.to_owned(),
         });
     }
+    verify_packet_body(archive, names, &manifest, report);
+}
+
+fn verify_packet_body(
+    archive: &mut Archive<'_>,
+    names: &[String],
+    manifest: &PacketManifest,
+    report: &mut ArchiveReport,
+) {
     report.installation_id = Some(manifest.installation_id.clone());
     report.exported_at = Some(manifest.exported_at);
     report.enrollment_id = Some(manifest.enrollment.id);
@@ -87,7 +136,32 @@ pub(crate) fn verify_packet(
             unit.findings.push(Finding::PredecessorNotCarried);
         }
     }
-    verify_documents(archive, &manifest, &mut listed, report);
+    verify_documents(archive, manifest, &mut listed, report);
+    let parsed_evidence = if let Some(ev_ref) = &manifest.disposition_evidence {
+        let (doc_report, parsed) = verify_embedded_disposition_evidence(
+            archive,
+            ev_ref,
+            &manifest.installation_id,
+            manifest.exported_at,
+            &mut listed,
+        );
+        report.disposition = Some(doc_report);
+        parsed
+    } else {
+        None
+    };
+    report.findings.extend(disposition::check_disposition_scope(
+        manifest.enrollment.id,
+        &manifest.units,
+        manifest.disposition_evidence.as_ref(),
+        parsed_evidence.as_ref(),
+    ));
+    disposition::check_summary_daily_links(
+        archive,
+        &manifest.units,
+        parsed_evidence.as_ref(),
+        report,
+    );
     unlisted_entries(names, &listed, report);
 }
 

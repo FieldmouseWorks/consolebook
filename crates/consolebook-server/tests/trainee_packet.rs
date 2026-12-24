@@ -970,12 +970,12 @@ async fn packet_verification_names_findings() {
 
     // An unknown packet version is refused by name.
     let report = export_verify::verify_archive(&with_manifest(&listed, |manifest| {
-        manifest["format_version"] = serde_json::json!(2);
+        manifest["format_version"] = serde_json::json!(PACKET_FORMAT_VERSION + 1);
     }));
     assert!(
         report.findings.contains(&Finding::UnsupportedFormat {
             format: PACKET_FORMAT.to_owned(),
-            format_version: 2
+            format_version: PACKET_FORMAT_VERSION + 1
         }),
         "{report:?}"
     );
