@@ -39,6 +39,10 @@ not a production-readiness statement.
   boundaries in its scope, and `export verify` reports retained, disposed and
   boundary-closed content apart. Version-1 archives still verify. A transfer
   that fails part way no longer ends in a readable ZIP.
+- Trainee packets are `format_version` 2: packets carry enrollment-scoped
+  `disposition/evidence.json` alongside retained units and the four packet
+  documents, verify pinned weekly-summary links to carried daily reports, and
+  keep verifying legacy version-1 packets.
 
 ## [0.3.0] - 2026-10-15
 

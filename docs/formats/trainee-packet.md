@@ -22,22 +22,25 @@ archive, stored entries, files only, ASCII names, the export instant as
 every entry's modification time, `0644`, nothing the manifest does not
 name. Entry order is the packet manifest, then units in ascending
 (`record_id`, `version_number`) order, then documents in ascending path
-order.
+order, then `disposition/evidence.json` when `disposition_evidence` is
+non-null (format version 2).
 
 ```text
 manifest.json                       packet manifest
 records/{record_id}/v{n}/record.json     canonical record bytes (as the record export)
 records/{record_id}/v{n}/manifest.json   unit manifest (as the record export)
-packet/acknowledgments.json         every acknowledgment of every version
-packet/amendments.json              every amendment
+packet/acknowledgments.json         every acknowledgment of every retained version
+packet/amendments.json              every amendment of every retained record
 packet/enrollment.json              the enrollment's own history
 packet/signoffs.json                the full task signoff history
+disposition/evidence.json           portable disposition evidence (optional; format version 2)
 ```
 
 ## Packet manifest (`manifest.json`)
 
 ```json
 {
+  "disposition_evidence": { "path": "disposition/evidence.json", "sha256": "…" },
   "documents": [
     { "kind": "acknowledgments", "path": "packet/acknowledgments.json", "sha256": "…" },
     { "kind": "amendments", "path": "packet/amendments.json", "sha256": "…" },
@@ -51,7 +54,7 @@ packet/signoffs.json                the full task signoff history
   },
   "exported_at": 1788289200,
   "format": "consolebook-trainee-packet",
-  "format_version": 1,
+  "format_version": 2,
   "installation_id": "…",
   "units": [ … ]
 }
@@ -60,23 +63,27 @@ packet/signoffs.json                the full task signoff history
 | Member | Type | Meaning |
 | --- | --- | --- |
 | `format` | string | Always `consolebook-trainee-packet` |
-| `format_version` | integer | `1`; bumped by any change to the manifest or a document's shape, and by any new document kind |
+| `format_version` | integer | `2` (`1` continues to verify for compatibility without `disposition_evidence`); bumped by any change to the manifest or a document's shape, and by any new document kind |
 | `installation_id` | string | The exporting installation's identity |
 | `exported_at` | integer | The export instant, UTC unix seconds; identical in every unit manifest |
 | `enrollment` | object | The enrollment's identity, its pinned program version, and its trainee, each *as presented at export*: positive identities, a non-empty username, display name, and program name, and a version number of at least 1 |
 | `units` | array | Every retained version of every record of the enrollment, exactly as the record export lists units; may be empty; every unit's predecessor is carried |
 | `documents` | array | The four documents, ascending by `path`, each with the SHA-256 of its bytes (lowercase hex) |
+| `disposition_evidence` | object or `null` | Format version 2 only: `{path, sha256}` naming `disposition/evidence.json` (`docs/formats/disposition-evidence.md`) when the enrollment has lawfully disposed records or the installation carries policy boundary checkpoints; `null` otherwise. Always present as a member in version 2; absent in version 1 |
 
 The manifest is canonical JSON under the record format's JCS subset,
 as every manifest and document in the packet is.
 
 ### `documents[].kind`
 
-Version 1 defines exactly four kinds, each present exactly once, at the
-path `packet/{kind}.json`: `acknowledgments`, `amendments`,
+Versions 1 and 2 define the same four closed document kinds, each present
+exactly once, at `packet/{kind}.json`: `acknowledgments`, `amendments`,
 `enrollment`, `signoffs`. Rendered PDFs (#44 decision 2) arrive as a
-new kind with a format-version bump; a version-1 verifier refuses a
-kind it does not know rather than skipping it.
+new kind with a format-version bump; the verifier refuses any kind it
+does not know rather than skipping it. Disposition evidence travels in
+`disposition/evidence.json` via the manifest's `disposition_evidence`
+member (matching record exports v2, ADR 0030 §10) rather than as a fifth
+document kind.
 
 ## Documents
 
@@ -286,10 +293,27 @@ Document checks:
    recorded instants must obey their named epoch's boundaries. Violations
    are `DocumentPinHistory` findings, even when all hashes match;
    and
-9. `enrollment.json` names the manifest's `enrollment.id`.
+9. `enrollment.json` names the manifest's `enrollment.id`;
+10. in format version 2, only `weekly_summary` units carry non-empty
+    `daily_reports`, listed in strictly ascending `(record_id, version_number)`
+    order with no duplicates, each resolving to a carried `daily_report` unit
+    with matching `content_hash` and never pointing to a missing, non-daily,
+    or lawfully disposed record (ADR 0030 §3, §10); and
+11. in format version 2, when `disposition_evidence` is non-null,
+    `disposition/evidence.json` exists, hashes to `disposition_evidence.sha256`,
+    verifies under `docs/formats/disposition-evidence.md`, agrees with the
+    manifest's `installation_id` and `exported_at`, carries at least one
+    tombstone or boundary checkpoint, lists only tombstones whose
+    `enrollment_id` equals the packet's `enrollment.id`, and names no
+    `record_id` that also appears as a retained unit. Version-1 packets keep
+    verifying under version-1 rules (without `disposition_evidence`,
+    `disposition/evidence.json`, or the version-2 summary-link check).
 
-`consolebook-server export verify <packet>` prints one line per unit
-and per document and exits non-zero unless the verdict is `verified`.
+`consolebook-server export verify <packet>` prints one line per unit,
+per document, and (when present) for `disposition/evidence.json`, reports
+retained content, mixed retained/disposed scopes, fully disposed scopes,
+and policy boundaries honestly without claiming destroyed bytes were
+verified, and exits non-zero unless verification succeeds.
 
 ## Authorization (behavior of the producing installation)
 

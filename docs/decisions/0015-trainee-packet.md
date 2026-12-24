@@ -2,8 +2,13 @@
 
 - **Status:** Accepted
 - **Date:** 2026-09-01
-- **Amended by:** [ADR 0017](0017-packet-pin-timeline-verification.md), which
-  binds signoffs and phase events to the pin timeline at Unix-second precision.
+- **Amended by:**
+  - [ADR 0017](0017-packet-pin-timeline-verification.md), which binds signoffs
+    and phase events to the pin timeline at Unix-second precision.
+  - [ADR 0030 §10](0030-lawful-disposition-scope-and-recovery.md#10-trainee-packet-format-version-2),
+    which defines packet format version 2 carrying embedded portable
+    disposition evidence (`disposition/evidence.json`) and verifying pinned
+    summary-daily links while preserving version-1 verification.
 
 ## Context
 

@@ -626,7 +626,7 @@ fn print_verify_summary(report: &export_verify::ArchiveReport) -> ExitCode {
             export_verify::ArchiveContentStatus::FullyDisposed => {
                 let disp = report.disposition.as_ref().expect("disposition report");
                 println!(
-                    "consistent (fully disposed scope): 0 retained units; {} lawfully disposed record(s) (content unavailable for verification) and {} intentional policy boundary checkpoint(s); self-consistency only",
+                    "consistent (fully disposed scope): 0 retained units{documents}; {} lawfully disposed record(s) (content unavailable for verification) and {} intentional policy boundary checkpoint(s); self-consistency only",
                     disp.dispositions.len(),
                     disp.boundary_checkpoints.len()
                 );
@@ -634,7 +634,7 @@ fn print_verify_summary(report: &export_verify::ArchiveReport) -> ExitCode {
             export_verify::ArchiveContentStatus::PolicyBoundaryOnly => {
                 let disp = report.disposition.as_ref().expect("disposition report");
                 println!(
-                    "consistent (policy boundary only): 0 retained units and 0 disposed records; {} intentional policy boundary checkpoint(s) account for expired disposition metadata; self-consistency only",
+                    "consistent (policy boundary only): 0 retained units{documents} and 0 disposed records; {} intentional policy boundary checkpoint(s) account for expired disposition metadata; self-consistency only",
                     disp.boundary_checkpoints.len()
                 );
             }
