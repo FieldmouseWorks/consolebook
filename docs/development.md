@@ -114,7 +114,7 @@ downloads, and `retention.ts` retention. Each uses the shared transport; domain
 modules import cross-domain types directly rather than through the barrel.
 `web/src/lib/retention/` owns policy editing, hold editing, and authority controls.
 `web/src/lib/api/signoffs.ts` owns task-signoff recording, matrix, and history contracts (#49) and
-`web/src/lib/signoffs/` its read-only presentation.
+`web/src/lib/signoffs/` its signoff panels (`TaskSignoffsPanel.svelte` and read-only `SignoffHistoryPanel.svelte`).
 `web/src/lib/drafts/` owns the draft working copy, its autosave chain, and the
 refused-save recovery buffer (#34; ownership boundary of #59).
 `web/src/lib/editor/` contains program-authoring components.
