@@ -76,8 +76,7 @@ pub async fn copy_snapshot_with_data_dir(
     copy_dir: &Path,
     keep: usize,
 ) -> Result<CopyReport> {
-    let lock = crate::disposition_recovery::installation_lock(data_dir);
-    let _serial = lock.lock().await;
+    let _serial = crate::disposition_recovery::acquire_installation_lock(data_dir).await?;
     copy_snapshot_inner(Some(data_dir), snapshot, copy_dir, keep).await
 }
 
@@ -187,8 +186,7 @@ pub async fn catch_up(
     copy_dir: &Path,
     keep: usize,
 ) -> Result<Option<CopyReport>> {
-    let lock = crate::disposition_recovery::installation_lock(data_dir);
-    let _serial = lock.lock().await;
+    let _serial = crate::disposition_recovery::acquire_installation_lock(data_dir).await?;
     let Some(newest) = backup::own_backups_in(&data_dir.backups())?.pop() else {
         return Ok(None);
     };

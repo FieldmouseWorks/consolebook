@@ -16,35 +16,73 @@ pub mod ledger;
 pub mod progress;
 
 use std::collections::{BTreeSet, HashMap};
+use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex as StdMutex};
 
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
 use crate::backup_copy;
 use crate::data_dir::DataDir;
 use crate::storage;
 
-/// Per-installation serialization lock shared across disposition execution,
-/// disposition recovery retries, and off-server backup/ledger publication so
-/// concurrent operations never race on `VACUUM`, the durable recovery ledger,
-/// or controlled copy directories.
+/// File name of the cross-process lock under `data/instance/` coordinating
+/// disposition execution/recovery with off-server backup & ledger publication.
+pub const DISPOSITION_LOCK_FILENAME: &str = "disposition.lock";
+
+/// In-process serialization table complementing the cross-process OS lock on
+/// `data/instance/disposition.lock` (so same-process tasks serialize cleanly
+/// on Tokio before taking the OS file lock).
 static INSTALLATION_LOCKS: LazyLock<StdMutex<HashMap<PathBuf, Arc<AsyncMutex<()>>>>> =
     LazyLock::new(|| StdMutex::new(HashMap::new()));
 
-/// Returns the per-installation serialization lock keyed on the canonicalized
-/// data directory root.
-pub(crate) fn installation_lock(data_dir: &DataDir) -> Arc<AsyncMutex<()>> {
+/// Exclusive in-process AND cross-process lock guard for one installation's
+/// disposition execution, recovery retries, and off-server ledger publication.
+pub(crate) struct InstallationLockGuard {
+    // Field order matters: drop the OS file lock before releasing the in-process mutex.
+    _file: File,
+    _in_process: OwnedMutexGuard<()>,
+}
+
+/// Acquires both the in-process async mutex and the cross-process exclusive OS
+/// lock (`data/instance/disposition.lock`) for `data_dir`.
+pub(crate) async fn acquire_installation_lock(data_dir: &DataDir) -> Result<InstallationLockGuard> {
     let key =
         std::fs::canonicalize(data_dir.root()).unwrap_or_else(|_| data_dir.root().to_path_buf());
-    let mut map = INSTALLATION_LOCKS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    map.entry(key)
-        .or_insert_with(|| Arc::new(AsyncMutex::new(())))
-        .clone()
+    let in_process_mutex = {
+        let mut map = INSTALLATION_LOCKS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        map.entry(key)
+            .or_insert_with(|| Arc::new(AsyncMutex::new(())))
+            .clone()
+    };
+    let in_process = in_process_mutex.lock_owned().await;
+    let lock_path = data_dir.instance().join(DISPOSITION_LOCK_FILENAME);
+    let file = tokio::task::spawn_blocking(move || -> Result<File> {
+        if let Some(parent) = lock_path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("creating lock directory {}", parent.display()))?;
+        }
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock_path)
+            .with_context(|| format!("opening lock file {}", lock_path.display()))?;
+        file.lock()
+            .with_context(|| format!("acquiring exclusive lock on {}", lock_path.display()))?;
+        Ok(file)
+    })
+    .await
+    .context("disposition lock task panicked")??;
+    Ok(InstallationLockGuard {
+        _file: file,
+        _in_process: in_process,
+    })
 }
 
 pub use ledger::{

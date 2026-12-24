@@ -28,7 +28,7 @@ use crate::disposition_evidence::{
     DispositionErrorCode, DispositionMethod, DispositionOutcome, DispositionReasonCode,
     DispositionRunState,
 };
-use crate::disposition_recovery::{EXTERNAL_COPIES_NON_GUARANTEE, installation_lock};
+use crate::disposition_recovery::{EXTERNAL_COPIES_NON_GUARANTEE, acquire_installation_lock};
 use crate::storage;
 
 /// Deterministic fault-injection points for crash/recovery boundary tests.
@@ -151,8 +151,7 @@ async fn execute_disposition_inner(
     explicit_time: Option<i64>,
     fault: DispositionExecutionFault,
 ) -> Result<Result<DispositionExecutionReport, RetentionRefusal>> {
-    let lock = installation_lock(&backups.data_dir);
-    let _serial = lock.lock().await;
+    let _serial = acquire_installation_lock(&backups.data_dir).await?;
     let mut tx = match authorized_write(pool, actor, Capability::ExecuteDisposition).await? {
         Ok(tx) => tx,
         Err(refusal) => return Ok(Err(refusal)),
@@ -299,8 +298,7 @@ async fn retry_disposition_run_inner(
     explicit_time: Option<i64>,
     fault: DispositionExecutionFault,
 ) -> Result<Result<DispositionExecutionReport, RetentionRefusal>> {
-    let lock = installation_lock(&backups.data_dir);
-    let _serial = lock.lock().await;
+    let _serial = acquire_installation_lock(&backups.data_dir).await?;
     let retried_at = explicit_time.unwrap_or_else(|| OffsetDateTime::now_utc().unix_timestamp());
     // Check authority, run state, and disposed record IDs inside one governed
     // read transaction (ADR 0030 §1); Phase 4 re-checks authority inside its

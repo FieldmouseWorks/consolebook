@@ -668,4 +668,32 @@ async fn disposition_http_candidates_preview_execute_and_runs_enforce_authority(
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(final_candidates, serde_json::json!([]));
+
+    // Cross-process OS lock check: holding `data/instance/disposition.lock` on
+    // a separate OS file descriptor (as a concurrent CLI `backup` process does)
+    // must block `retry_disposition_run` until that external lock is released.
+    let lock_path = data_dir
+        .instance()
+        .join(consolebook_server::disposition_recovery::DISPOSITION_LOCK_FILENAME);
+    let external_lock = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(&lock_path)
+        .expect("open lock");
+    external_lock.lock().expect("external OS lock");
+    let pool_clone = pool.clone();
+    let backups_clone = backups.clone();
+    let blocked_task = tokio::spawn(async move {
+        retention::retry_disposition_run(&pool_clone, coordinator_id, 99999, &backups_clone).await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+    assert!(
+        !blocked_task.is_finished(),
+        "retry_disposition_run must wait for cross-process OS lock on disposition.lock"
+    );
+    drop(external_lock);
+    let res = blocked_task.await.expect("join").expect("call");
+    assert_eq!(res, Err(retention::RetentionRefusal::NoSuchDispositionRun));
 }
