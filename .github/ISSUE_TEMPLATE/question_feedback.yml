@@ -1,0 +1,29 @@
+name: Question or domain feedback
+description: Ask how something works, suggest an idea, or share 911 training workflow feedback.
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Questions from prospective contributors and feedback from emergency communications trainers, coordinators, and dispatchers are welcome.
+  - type: textarea
+    id: topic
+    attributes:
+      label: Question or feedback
+      description: What are you trying to understand, evaluate, or share?
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context (optional)
+      description: Links to docs, screens, or general training-program workflows (use invented examples only).
+    validations:
+      required: false
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy check
+      options:
+        - label: This post contains no real agency records, personnel details, operational narratives, or credentials.
+          required: true

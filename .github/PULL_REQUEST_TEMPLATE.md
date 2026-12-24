@@ -1,44 +1,28 @@
 ## Primary Issue
 
-<!-- Every non-trivial PR names one primary issue. Keep one linkage form. -->
+<!-- Link one primary issue. Use `Closes #N` when done, or `Refs #N` for a partial slice. -->
 Closes #
-<!-- Use `Refs #` instead when this is one slice and the issue must remain open. -->
-<!-- The primary issue owns the canonical graph and next action; link it rather than copying it. -->
 
-## Problem And Outcome
+## Summary
 
-What problem does this solve, and what should be true after merge?
+What problem does this solve, and what changes for users, operators, or contributors?
 
 ## Changes
 
 -
 
-## Scope
-
-- In scope:
-- Out of scope:
-
 ## Verification
 
-- Candidate revision:
-- Evidence receipt links (commands, results, failures, and local/browser/hosted scope):
-- [ ] Listed the exact verification commands run below
+- [ ] Ran `cargo xtask proof` (or the full gate sequence in `CONTRIBUTING.md`)
 - [ ] Added or updated tests when behavior changed
-- [ ] Added or updated an ADR when a durable decision changed
-- [ ] All fixtures and examples are invented; no real agency data
+- [ ] Added or updated an ADR when a durable behavior decision changed
+- [ ] All fixtures, examples, and screenshots are invented; no real agency data
 
 ```text
-- web/: npm ci, npm run check, npm run build
-- cargo fmt --check
-- cargo clippy --workspace --all-targets -- -D warnings
-- cargo test --workspace
-- cargo build -p consolebook-server
-- web/: npm run e2e (state the browser used)
+Commands run and results:
+-
 ```
 
-## Review And Merge Notes
+## Notes For Reviewers
 
-- Review focus:
-- Review performed (self, independent agent, or human; distinguish them):
-- Remaining authority or effort boundary, if any:
-- User or operator impact:
+- Anything subtle, design trade-offs, or areas you want reviewed closely:
