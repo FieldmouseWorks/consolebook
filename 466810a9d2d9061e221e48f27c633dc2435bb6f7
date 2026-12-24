@@ -1,0 +1,139 @@
+{
+  "conary": "note v1",
+  "change": "669hyhg0evvnaspxfdd34fqmjx",
+  "repo": {
+    "owner": "FieldmouseWorks",
+    "name": "consolebook"
+  },
+  "pr": 279,
+  "url": "https://github.com/FieldmouseWorks/consolebook/pull/279",
+  "summary": "ci, docs: make workflows fork-friendly and welcome outside contributors",
+  "task": "fieldmouseworks/consolebook#278",
+  "author": {
+    "kind": "person",
+    "login": "TusanHomichi",
+    "id": 41281403,
+    "session": null
+  },
+  "landing": {
+    "revision": "5c7800f14091afbd3fda2ff4605fe83918691822055fcdacf14ae2656ea4d63b",
+    "before": "42b2104be5b0d39d982a628d7d5340b5fd08ae62",
+    "after": "466810a9d2d9061e221e48f27c633dc2435bb6f7",
+    "by": {
+      "kind": "merge",
+      "login": "TusanHomichi",
+      "id": 41281403
+    },
+    "at": 1798097251000
+  },
+  "evidence": [
+    {
+      "kind": "ci",
+      "check": "changes",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/51534788408/job/159269521736"
+    },
+    {
+      "kind": "ci",
+      "check": "analyze (actions)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/51534787958/job/159269484201"
+    },
+    {
+      "kind": "ci",
+      "check": "analyze (javascript-typescript)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/51534787958/job/159269483272"
+    },
+    {
+      "kind": "ci",
+      "check": "house",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/51534787690/job/159269378752"
+    },
+    {
+      "kind": "ci",
+      "check": "house/title (#279)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/51534787690"
+    },
+    {
+      "kind": "ci",
+      "check": "house/file-size (#279)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/51534787690"
+    },
+    {
+      "kind": "ci",
+      "check": "house/branch (#279)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/51534787690"
+    },
+    {
+      "kind": "ci",
+      "check": "house/mention (#279)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/51534787690"
+    },
+    {
+      "kind": "ci",
+      "check": "house",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/51535835753/job/159272760684"
+    },
+    {
+      "kind": "ci",
+      "check": "CodeQL",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/runs/159269724279"
+    },
+    {
+      "kind": "ci",
+      "check": "build-x86_64",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/51534787797/job/159269599545"
+    },
+    {
+      "kind": "ci",
+      "check": "build-aarch64",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/51534787797/job/159269599183"
+    },
+    {
+      "kind": "ci",
+      "check": "fmt-clippy-test",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/51534788408/job/159269522063"
+    },
+    {
+      "kind": "ci",
+      "check": "analyze (rust)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/51534787958/job/159269484239"
+    },
+    {
+      "kind": "ci",
+      "check": "house/title (#279)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/51535835753"
+    },
+    {
+      "kind": "ci",
+      "check": "house/file-size (#279)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/51535835753"
+    },
+    {
+      "kind": "ci",
+      "check": "house/branch (#279)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/51535835753"
+    },
+    {
+      "kind": "ci",
+      "check": "house/mention (#279)",
+      "result": "pass",
+      "source": "https://github.com/FieldmouseWorks/consolebook/actions/runs/51535835753"
+    }
+  ]
+}
