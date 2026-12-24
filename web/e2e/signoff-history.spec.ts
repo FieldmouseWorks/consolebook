@@ -157,21 +157,26 @@ test('a trainee reads their own complete signoff history', async ({ page, setupC
 	await page.getByRole('button', { name: 'Sign in' }).click();
 	await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
 
-	// A second version, and the enrollment repointed to it: the first
-	// version's signoff is now history the current matrix cannot show.
+	// A second version, and the enrollment repointed to it in place through
+	// the UI: the task signoffs panel must switch to the new version's tasks
+	// immediately without a page reload, while the first version's signoff
+	// moves into history.
 	const nextVersion = await (
 		await page.request.post(`/api/programs/${program.id}/versions`, {
 			data: content('2026 rev B', SECOND_PROMPT)
 		})
 	).json();
 	await page.request.post(`/api/program-versions/${nextVersion.id}/publish`, { data: {} });
-	await page.request.post(`/api/enrollments/${enrollment.id}/events`, {
-		data: {
-			kind: 'version_change',
-			reason: 'Invented move to the new revision.',
-			to_version_id: nextVersion.id
-		}
+	await page.goto(`/enrollments/${enrollment.id}`);
+	const signoffsPanel = page.locator('section', {
+		has: page.getByRole('heading', { name: 'Task signoffs', exact: true })
 	});
+	await expect(signoffsPanel).toContainText(FIRST_PROMPT);
+	await page.getByLabel('Lifecycle reason').fill('Invented move to the new revision.');
+	await page.getByLabel('New program version').selectOption(String(nextVersion.id));
+	await page.getByRole('button', { name: 'Change version' }).click();
+	await expect(signoffsPanel).toContainText(SECOND_PROMPT);
+	await expect(signoffsPanel).not.toContainText(FIRST_PROMPT);
 
 	// The trainee signs in and finds their signoffs where their records are.
 	await page.goto('/');

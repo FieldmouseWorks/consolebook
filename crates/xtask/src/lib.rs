@@ -24,5 +24,6 @@ macro_rules! note {
     }};
 }
 
+pub mod demo;
 pub mod drill;
 pub mod proof;

@@ -16,6 +16,7 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use xtask::demo::{self, DEMO_USAGE};
 use xtask::drill::account::Account;
 use xtask::drill::{DrillError, collect, compare, seed};
 use xtask::proof::host::sha256_file;
@@ -50,9 +51,37 @@ fn main() -> ExitCode {
     match args.split_first() {
         Some((first, rest)) if first == "proof" => proof(rest),
         Some((first, rest)) if first == "drill" => drill(rest),
+        Some((first, rest)) if first == "demo" => run_demo(rest),
         _ => {
-            note!("{USAGE}\n\n{DRILL_USAGE}");
+            note!("{USAGE}\n\n{DRILL_USAGE}\n\n{DEMO_USAGE}");
             ExitCode::from(2)
+        }
+    }
+}
+
+fn run_demo(args: &[String]) -> ExitCode {
+    let parsed = match demo::parse_args(args) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            note!("demo: {e}\n{DEMO_USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    if parsed.help {
+        say!("{DEMO_USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let Ok(top) = xtask::proof::candidate::git(&cwd, &["rev-parse", "--show-toplevel"]) else {
+        note!("demo: not inside a git repository");
+        return ExitCode::from(2);
+    };
+    let root = PathBuf::from(String::from_utf8_lossy(&top).trim());
+    match demo::run(&root, &parsed) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            note!("demo: {e}");
+            ExitCode::FAILURE
         }
     }
 }

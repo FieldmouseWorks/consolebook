@@ -45,7 +45,9 @@ contract names.
 `scripts/` holds repository guards that the gates run before the build;
 `CONTRIBUTING.md` lists each one in the local command sequence.
 `crates/xtask` is the repository's own tooling, in Rust, run as
-`cargo xtask NAME` and shipped in no release. `cargo xtask proof` runs that
+`cargo xtask NAME` and shipped in no release. `cargo xtask demo` builds the
+interface and server and launches the seeded demo (`web/demo/run.ts`).
+`cargo xtask proof` runs that
 sequence as written and leaves a receipt in the ignored `.proof/`;
 `.agents/skills/consolebook-proof/` routes changes to it. `cargo xtask drill`
 is the scripted [restore drill](restore-drill.md)'s HTTP side: it seeds the
@@ -112,7 +114,7 @@ downloads, and `retention.ts` retention. Each uses the shared transport; domain
 modules import cross-domain types directly rather than through the barrel.
 `web/src/lib/retention/` owns policy editing, hold editing, and authority controls.
 `web/src/lib/api/signoffs.ts` owns task-signoff recording, matrix, and history contracts (#49) and
-`web/src/lib/signoffs/` its read-only presentation.
+`web/src/lib/signoffs/` its signoff panels (`TaskSignoffsPanel.svelte` and read-only `SignoffHistoryPanel.svelte`).
 `web/src/lib/drafts/` owns the draft working copy, its autosave chain, and the
 refused-save recovery buffer (#34; ownership boundary of #59).
 `web/src/lib/editor/` contains program-authoring components.
@@ -153,10 +155,10 @@ then sign in. Use a separate empty data directory for a disposable preview.
 The published preview already occupies port 7770 on its host; choose another
 `serve --bind 127.0.0.1:PORT` there.
 
-To look around without entering data, build both halves as above
-(`cargo build -p consolebook-server`) and run `npm run demo` in `web/`. It
-serves a scratch installation full of invented records on 127.0.0.1:7770 (set
-`CONSOLEBOOK_DEMO_PORT` for another port, 0 for any free one), prints the
+To look around without entering data, run `cargo xtask demo` from the
+repository root (or build both halves and run `npm run demo` in `web/`). It
+serves a scratch installation full of invented records on 127.0.0.1:7770 (pass
+`--port PORT` or set `CONSOLEBOOK_DEMO_PORT`, 0 for any free one), prints the
 accounts, and deletes everything on Ctrl-C.
 
 For live UI editing, run `npm run dev` in `web/` with a local Rust server.

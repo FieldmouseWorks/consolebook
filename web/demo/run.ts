@@ -12,7 +12,11 @@ const demo = lifecycle({ signalExitCode: 0 });
 
 await demo.run(async () => {
 	const port = demoPort(process.env.CONSOLEBOOK_DEMO_PORT ?? '7770');
-	const server = await demo.own(startServer({ bind: `127.0.0.1:${port}` }), (s) => s.stop());
+	const binary = process.env.CONSOLEBOOK_DEMO_BINARY || undefined;
+	const server = await demo.own(
+		startServer({ binary, bind: `127.0.0.1:${port}` }),
+		(s) => s.stop()
+	);
 	await seedDemo(server.url, await server.setupCode());
 
 	console.log(`\nConsolebook demo running at ${server.url}\n`);

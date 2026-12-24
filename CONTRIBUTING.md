@@ -23,10 +23,13 @@ source files and tests). Repository-wide rules live in [AGENTS.md](AGENTS.md).
 To explore a seeded installation right away:
 
 ```sh
-(cd web && npm ci && npm run build)
-cargo build -p consolebook-server
-(cd web && npm run demo)
+cargo xtask demo
 ```
+
+It builds the interface and server binary, seeds an invented agency's training
+center on <http://127.0.0.1:7770>, prints accounts to sign in as, and deletes
+its scratch data on Ctrl-C (`cargo xtask demo --port 8080` picks another port;
+`--skip-build` reuses the existing build).
 
 For fast local iteration on the UI and API together, run the Rust server in one
 terminal and Vite's dev server (which proxies `/api` to `127.0.0.1:7770`) in

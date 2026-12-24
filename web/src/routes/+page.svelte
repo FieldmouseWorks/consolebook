@@ -332,7 +332,7 @@
 {/if}
 
 {#if canReview}
-	<section class="card">
+	<section class="panel">
 		<h2>Review queue</h2>
 		{#if queue.length === 0}
 			<p class="quiet">Nothing awaiting review.</p>
