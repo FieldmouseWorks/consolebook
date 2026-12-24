@@ -55,6 +55,13 @@ await shots.run(async () => {
 	await shoot(jordan, `/drafts/${seeded.openDraft}`, 'daily-report', 'Daily Observation Report');
 
 	const casey = await signedIn(browser, server.url, 'coordinator');
+	await shoot(casey, '/', 'coordinator-home', 'Review queue');
+	await shoot(
+		casey,
+		`/programs/${seeded.programId}/versions/${seeded.programVersionId}`,
+		'program-version',
+		'Enrollments'
+	);
 	await shoot(casey, `/enrollments/${seeded.taylorEnrollment}`, 'task-signoffs', 'Task signoffs', true);
 	await shoot(casey, `/drafts/${seeded.amendedRecord}`, 'version-history', 'Version history', true);
 

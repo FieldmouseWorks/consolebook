@@ -959,7 +959,7 @@
 									{/if}
 								</td>
 								<td>
-									<div class="row signoff-row">
+									<div class="signoff-controls">
 										{#if task.history > 0}
 											<input
 												aria-label={`Override reason for ${task.prompt}`}
@@ -967,37 +967,39 @@
 												bind:value={overrideReason[task.task_id]}
 											/>
 										{/if}
-										<button
-											type="button"
-											class="secondary small"
-											disabled={busy ||
-												(task.history > 0 &&
-													!(overrideReason[task.task_id] ?? '').trim())}
-											onclick={() => sign(task, 'observed')}
-										>
-											Observed
-										</button>
-										<button
-											type="button"
-											class="secondary small"
-											disabled={busy ||
-												(task.history > 0 &&
-													!(overrideReason[task.task_id] ?? '').trim())}
-											onclick={() => sign(task, 'demonstrated')}
-										>
-											Demonstrated
-										</button>
-										{#if task.kind !== null && task.kind !== 'revoked'}
+										<div class="signoff-buttons">
 											<button
 												type="button"
 												class="secondary small"
 												disabled={busy ||
-													!(overrideReason[task.task_id] ?? '').trim()}
-												onclick={() => sign(task, 'revoked')}
+													(task.history > 0 &&
+														!(overrideReason[task.task_id] ?? '').trim())}
+												onclick={() => sign(task, 'observed')}
 											>
-												Revoke
+												Observed
 											</button>
-										{/if}
+											<button
+												type="button"
+												class="secondary small"
+												disabled={busy ||
+													(task.history > 0 &&
+														!(overrideReason[task.task_id] ?? '').trim())}
+												onclick={() => sign(task, 'demonstrated')}
+											>
+												Demonstrated
+											</button>
+											{#if task.kind !== null && task.kind !== 'revoked'}
+												<button
+													type="button"
+													class="secondary small"
+													disabled={busy ||
+														!(overrideReason[task.task_id] ?? '').trim()}
+													onclick={() => sign(task, 'revoked')}
+												>
+													Revoke
+												</button>
+											{/if}
+										</div>
 									</div>
 								</td>
 							</tr>
@@ -1280,10 +1282,22 @@
 		margin: 0.15rem 0 0;
 		font-size: 0.85rem;
 	}
-	.signoff-row {
-		flex-wrap: wrap;
+	.signoff-controls {
+		display: flex;
+		flex-direction: column;
+		gap: 0.4rem;
+		align-items: flex-start;
 	}
-	.signoff-row input {
-		width: 12rem;
+	.signoff-controls input {
+		width: 100%;
+		min-width: 15rem;
+		margin: 0;
+		padding: 0.35rem 0.55rem;
+		font-size: 0.88rem;
+	}
+	.signoff-buttons {
+		display: flex;
+		gap: 0.4rem;
+		flex-wrap: nowrap;
 	}
 </style>

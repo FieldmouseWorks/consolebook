@@ -141,7 +141,7 @@
 				acknowledgment. Open one to acknowledge it or respond.
 			</p>
 		{/if}
-		<table class="grid">
+		<table class="grid records-table">
 			<thead>
 				<tr>
 					<th>Date</th>
@@ -156,18 +156,20 @@
 				{#each records as record (record.record_id)}
 					<tr>
 						<td class="nowrap">{record.business_date ?? '—'}</td>
-						<td>{record.form_name}</td>
+						<td class="nowrap">{record.form_name}</td>
 						<td>{record.program_name} — v{record.version_number}</td>
-						<td class="nowrap">{instant(record.finalized_at)}</td>
+						<td>{instant(record.finalized_at)}</td>
 						<td>
-							<span class="pill" class:pending={record.acknowledgment_kind === null}>
-								{ackLabel(record.acknowledgment_kind)}
-							</span>
-							{#if record.record_version_number > 1}
-								<span class="pill">Amended — v{record.record_version_number}</span>
-							{/if}
+							<div class="ack-pills">
+								<span class="pill nowrap" class:pending={record.acknowledgment_kind === null}>
+									{ackLabel(record.acknowledgment_kind)}
+								</span>
+								{#if record.record_version_number > 1}
+									<span class="pill nowrap">Amended — v{record.record_version_number}</span>
+								{/if}
+							</div>
 						</td>
-						<td><a href={`/drafts/${record.record_id}`}>Open</a></td>
+						<td class="nowrap"><a href={`/drafts/${record.record_id}`}>Open</a></td>
 					</tr>
 				{/each}
 			</tbody>
@@ -277,6 +279,16 @@
 		opacity: 0.7;
 		font-size: 0.85rem;
 		font-weight: 400;
+	}
+	.records-table th,
+	.records-table td {
+		padding: 0.5rem 0.55rem;
+	}
+	.ack-pills {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.3rem 0.4rem;
+		align-items: center;
 	}
 	.pill.pending {
 		background: light-dark(#fdf1d7, #3b301e);

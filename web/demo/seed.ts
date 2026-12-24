@@ -338,6 +338,8 @@ export function agencyCalendar(now: Date) {
 }
 
 export interface SeededDemo {
+	programId: number;
+	programVersionId: number;
 	taylorEnrollment: number;
 	rileyEnrollment: number;
 	/** Taylor's amended daily report: version 2 of a sealed record. */
@@ -568,7 +570,30 @@ export async function seedDemo(base: string, setupCode: string): Promise<SeededD
 		else await as.rowan!.post(`/api/drafts/${draftId}/submit`, { revision });
 	}
 
+	// Mark older workflow notices read so each demo account opens to a
+	// realistic inbox rather than weeks of historical seeding activity.
+	async function markOlderNoticesRead(person: Person, keepUnread: number) {
+		const client = as[person]!;
+		const body = await client.get<{ notices: { id: number; read_at: number | null }[] }>(
+			'/api/notices'
+		);
+		const unread = body.notices
+			.filter((n) => n.read_at === null)
+			.sort((a, b) => b.id - a.id);
+		for (const notice of unread.slice(keepUnread)) {
+			await client.post(`/api/notices/${notice.id}/read`);
+		}
+	}
+	await markOlderNoticesRead('jordan', 1);
+	await markOlderNoticesRead('coordinator', 1);
+	await markOlderNoticesRead('taylor', 3);
+	await markOlderNoticesRead('rowan', 1);
+	await markOlderNoticesRead('riley', 1);
+	await markOlderNoticesRead('admin', 0);
+
 	return {
+		programId: program.id,
+		programVersionId: version.id,
 		taylorEnrollment: taylor.id,
 		rileyEnrollment: riley.id,
 		amendedRecord,
