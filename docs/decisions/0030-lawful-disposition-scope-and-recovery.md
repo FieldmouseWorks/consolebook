@@ -323,16 +323,20 @@ evidence alongside the enrollment's retained units and four documents:
   four closed packet documents (`acknowledgments`, `amendments`, `enrollment`,
   `signoffs`) keep their exact schemas.
 - **Disposed lineage and retained history.** Disposing a record destroys its
-  versions, acknowledgments, and amendments (§1A), so `packet/acknowledgments.json`
+  versions, acknowledgments, and amendments (§2), so `packet/acknowledgments.json`
   and `packet/amendments.json` carry acts for retained units only and never
   retain destroyed responses or amendment reasons. `packet/enrollment.json`
   and `packet/signoffs.json` remain intact even when every evaluation record
   in the enrollment has been lawfully disposed.
 - **Pinned summary-daily integrity.** Because a daily report cannot be
-  disposed while a retained weekly summary still links it (§2), packet
-  verification checks that every retained weekly summary's `daily_reports`
-  entries resolve to carried units in the packet with matching `content_hash`
-  and never point to a missing or lawfully disposed record.
+  disposed while any retained weekly summary version — current or superseded —
+  still links it (§3), disposition preview and execution discover referencing
+  summaries across both `summary_daily_link` and retained summary envelopes,
+  and format-version-2 packet verification checks that only `weekly_summary`
+  records carry `daily_reports` links, in strictly ascending `(record_id,
+  version_number)` order without duplicates, resolving to carried
+  `daily_report` units with matching `content_hash` and never pointing to a
+  missing, non-daily, or lawfully disposed record.
 - **Coherence.** Units, all four packet documents, and disposition evidence
   are collected inside one SQLite read transaction, so a concurrent
   disposition lands wholly before or wholly after the packet snapshot.

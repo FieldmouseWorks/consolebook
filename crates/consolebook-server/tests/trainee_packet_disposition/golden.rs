@@ -86,15 +86,16 @@ async fn regenerate_v2() {
         .await;
     fx.insert_boundary_checkpoint(meta_policy_id, evaluated_at + 20)
         .await;
+    let exported_at = evaluated_at + 100;
 
-    let mixed = trainee_packet::export_at(&fx.pool, fx.trainee_id, fx.enrollment_id, EXPORTED_AT)
+    let mixed = trainee_packet::export_at(&fx.pool, fx.trainee_id, fx.enrollment_id, exported_at)
         .await
         .expect("call")
         .expect("mixed");
     std::fs::write(&mixed_path, &mixed.bytes).expect("write mixed");
 
     let boundary =
-        trainee_packet::export_at(&fx.pool, fx.admin_id, fx.other_enrollment_id, EXPORTED_AT)
+        trainee_packet::export_at(&fx.pool, fx.admin_id, fx.other_enrollment_id, exported_at)
             .await
             .expect("call")
             .expect("boundary");
@@ -121,7 +122,7 @@ async fn regenerate_v2() {
         .await;
     let eval2 = f1.max(f2) + 31 * SECONDS_PER_DAY;
     fx2.dispose_records(vec![d1, s1], eval2, true).await;
-    let full = trainee_packet::export_at(&fx2.pool, fx2.trainee_id, fx2.enrollment_id, EXPORTED_AT)
+    let full = trainee_packet::export_at(&fx2.pool, fx2.trainee_id, fx2.enrollment_id, eval2 + 100)
         .await
         .expect("call")
         .expect("full");

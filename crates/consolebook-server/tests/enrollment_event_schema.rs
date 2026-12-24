@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::path::Path;
 
 use consolebook_server::{export_verify, storage, trainee_packet};
-use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePoolOptions};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqliteJournalMode};
 use sqlx::{Connection, SqlitePool};
 
 const LEGACY_VERSION: i64 = 13;
@@ -298,17 +298,6 @@ async fn upgrade_preserves_history_references_schema_objects_and_packet_bytes() 
     let before = history(&mut connection).await;
     let before_schema = schema(&mut connection).await;
     connection.close().await.expect("close legacy fixture");
-    let pool = SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect_with(
-            SqliteConnectOptions::new()
-                .filename(&path)
-                .foreign_keys(true),
-        )
-        .await
-        .expect("legacy export connection");
-    let before_packet = packet(&pool).await;
-    pool.close().await;
 
     // First verify migration 0014 itself leaves every pre-0014 schema object
     // untouched and adds only `enrollment_event_version_reference_shape`.
@@ -318,10 +307,26 @@ async fn upgrade_preserves_history_references_schema_objects_and_packet_bytes() 
     // including migration checksum validation.
     let pool = storage::open(&path).await.expect("upgrade at startup");
     let after_packet = packet(&pool).await;
+
+    // A fresh current-schema database with the exact same installation ID and
+    // seeded history must produce byte-identical v2 trainee packet bytes.
+    let fresh_path = tmp.path().join("fresh.db");
+    let mut fresh_conn = connect(&fresh_path).await;
+    storage::MIGRATOR
+        .run(&mut fresh_conn)
+        .await
+        .expect("fresh migrations");
+    seed(&mut fresh_conn).await;
+    seed_history(&mut fresh_conn).await;
+    fresh_conn.close().await.expect("close fresh seed");
+    let fresh_pool = storage::open(&fresh_path).await.expect("open fresh");
+    let fresh_packet = packet(&fresh_pool).await;
+    fresh_pool.close().await;
     assert_eq!(
-        before_packet, after_packet,
-        "fixed-instant packets are byte-identical"
+        fresh_packet, after_packet,
+        "upgraded pre-0014 database and fresh database with identical history produce byte-identical packets"
     );
+
     let mut connection = pool.acquire().await.expect("inspect upgraded storage");
     assert_eq!(before, history(&mut connection).await);
     let after_schema = schema(&mut connection).await;

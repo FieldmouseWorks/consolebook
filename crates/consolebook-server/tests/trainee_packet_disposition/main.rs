@@ -815,8 +815,9 @@ async fn mixed_packet_carries_retained_summary_signoffs_and_disposed_evidence_wi
         .await;
     fx.insert_boundary_checkpoint(meta_policy_id, evaluated_at + 20)
         .await;
+    let exported_at = evaluated_at + 100;
 
-    let packet = trainee_packet::export_at(&fx.pool, fx.trainee_id, fx.enrollment_id, EXPORTED_AT)
+    let packet = trainee_packet::export_at(&fx.pool, fx.trainee_id, fx.enrollment_id, exported_at)
         .await
         .expect("call")
         .expect("packed");
@@ -917,10 +918,15 @@ async fn fully_disposed_packet_keeps_enrollment_and_signoffs_with_zero_units() {
     fx.dispose_records(vec![daily_id, summary_id], evaluated_at, true)
         .await;
 
-    let packet = trainee_packet::export_at(&fx.pool, fx.trainee_id, fx.enrollment_id, EXPORTED_AT)
-        .await
-        .expect("call")
-        .expect("packed");
+    let packet = trainee_packet::export_at(
+        &fx.pool,
+        fx.trainee_id,
+        fx.enrollment_id,
+        evaluated_at + 100,
+    )
+    .await
+    .expect("call")
+    .expect("packed");
     assert_eq!(packet.unit_count, 0);
     assert_eq!(packet.disposed_record_count, 2);
 
@@ -1021,10 +1027,15 @@ async fn concurrent_disposition_always_yields_coherent_verifying_packets() {
     let packer = tokio::spawn(async move {
         let mut packets = Vec::new();
         for i in 0..8 {
-            let p = trainee_packet::export_at(&pool_a, trainee_id, enrollment_id, EXPORTED_AT + i)
-                .await
-                .expect("call")
-                .expect("packed");
+            let p = trainee_packet::export_at(
+                &pool_a,
+                trainee_id,
+                enrollment_id,
+                evaluated_at + 100 + i,
+            )
+            .await
+            .expect("call")
+            .expect("packed");
             packets.push(p);
         }
         packets
@@ -1057,12 +1068,147 @@ async fn concurrent_disposition_always_yields_coherent_verifying_packets() {
             "incoherent concurrent packet: {report:#?}"
         );
         assert!(report.units.iter().any(|u| u.record_id == r1));
-        if report.content_status() == ArchiveContentStatus::MixedRetainedAndDisposed {
+        let has_victim_unit = report.units.iter().any(|u| u.record_id == r2);
+        let has_victim_tombstone = report
+            .disposition
+            .as_ref()
+            .is_some_and(|d| d.dispositions.iter().any(|e| e.evaluation_record_id == r2));
+        assert_ne!(
+            has_victim_unit, has_victim_tombstone,
+            "victim record {r2} must appear in exactly one of retained units or disposed tombstones"
+        );
+        if has_victim_tombstone {
             let raw = String::from_utf8_lossy(&packet.bytes);
             assert!(!raw.contains("SENTINEL_CONCURRENT_VICTIM_555"));
             assert!(!raw.contains("SENTINEL_CONCURRENT_ACK_556"));
         }
     }
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn superseded_summary_version_pin_still_blocks_daily_disposition_alone() {
+    let fx = PacketDispFixture::new().await;
+    fx.set_destroy_policies().await;
+
+    let (daily_a_id, first_daily_version_id, fin_a) = fx
+        .create_finalized_daily(
+            fx.enrollment_id,
+            "2026-06-01",
+            "Invented daily A linked only in summary v1.",
+            Some(""),
+            None,
+        )
+        .await;
+    let (_, second_daily_version_id, fin_b) = fx
+        .create_finalized_daily(
+            fx.enrollment_id,
+            "2026-06-02",
+            "Invented daily B kept in summary v2.",
+            Some(""),
+            None,
+        )
+        .await;
+    let (summary_id, _) = fx
+        .create_finalized_weekly_summary(
+            fx.enrollment_id,
+            &[first_daily_version_id, second_daily_version_id],
+            "Invented weekly summary v1 covering A and B.",
+        )
+        .await;
+
+    // Amend summary to unlink daily A and reseal as v2: summary_daily_link no
+    // longer mentions daily A, but immutable summary v1 still pins daily A.
+    amendments::open(
+        &fx.pool,
+        fx.executor_id,
+        summary_id,
+        "Invented summary amendment unlinking daily A.",
+    )
+    .await
+    .expect("call")
+    .expect("amend");
+    let cur_rev: i64 = sqlx::query_scalar("SELECT revision FROM evaluation_record WHERE id = ?1")
+        .bind(summary_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("rev");
+    let rev_after_unlink = summaries::remove_link(
+        &fx.pool,
+        fx.trainer_id,
+        summary_id,
+        first_daily_version_id,
+        cur_rev,
+    )
+    .await
+    .expect("call")
+    .expect("unlinked");
+    let fin_v2 = finalization::finalize(&fx.pool, fx.executor_id, summary_id, rev_after_unlink)
+        .await
+        .expect("call")
+        .expect("finalized v2");
+
+    let evaluated_at = fin_a.max(fin_b).max(fin_v2.finalized_at) + 31 * SECONDS_PER_DAY;
+    let backups = fx.backups();
+
+    // Disposing daily A alone MUST be blocked because retained summary v1 still pins it.
+    let blocked = retention::preview_disposition_at(
+        &fx.pool,
+        fx.executor_id,
+        &DispositionPreviewInput {
+            record_ids: vec![daily_a_id],
+        },
+        Some(&backups),
+        evaluated_at,
+    )
+    .await
+    .expect("preview")
+    .expect("ok");
+    assert!(
+        !blocked.eligible,
+        "daily pinned by historical summary v1 must be blocked: {blocked:#?}"
+    );
+    assert!(
+        blocked
+            .targets
+            .iter()
+            .flat_map(|item| item.blockers.iter())
+            .any(|b| matches!(
+                b,
+                retention::DispositionBlocker::DependentSummaryRetained { summary_record_ids }
+                if summary_record_ids.contains(&summary_id)
+            )),
+        "expected DependentSummaryRetained naming summary {summary_id}: {blocked:#?}"
+    );
+
+    // Jointly disposing [daily A, summary] succeeds, and the resulting packet verifies!
+    fx.dispose_records(vec![daily_a_id, summary_id], evaluated_at, true)
+        .await;
+    let packet = trainee_packet::export_at(
+        &fx.pool,
+        fx.trainee_id,
+        fx.enrollment_id,
+        evaluated_at + 100,
+    )
+    .await
+    .expect("call")
+    .expect("packed");
+    let report = export_verify::verify_archive(&packet.bytes);
+    assert!(report.verified(), "{report:#?}");
+    assert_eq!(
+        report.content_status(),
+        ArchiveContentStatus::MixedRetainedAndDisposed
+    );
+    assert_eq!(report.units.len(), 1);
+    assert_eq!(
+        report
+            .disposition
+            .as_ref()
+            .expect("disp")
+            .dispositions
+            .len(),
+        2
+    );
 }
 
 #[tokio::test]

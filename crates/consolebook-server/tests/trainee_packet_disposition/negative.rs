@@ -438,4 +438,155 @@ fn retained_weekly_summary_with_missing_or_disposed_or_mismatched_daily_link_fai
             .any(|f| matches!(f, Finding::DocumentLineage { detail, .. } if detail.contains("disagrees with carried hash"))),
         "{summary_report:#?}"
     );
+
+    // 4. Summary links itself (a weekly_summary target rather than a daily_report) -> DocumentLineage.
+    let linked_summary = rewrite_summary_link(
+        summary_unit.record_id,
+        summary_unit.version_number,
+        summary_unit.content_hash.clone(),
+    );
+    let report = export_verify::verify_archive(&linked_summary);
+    assert!(!report.verified());
+    let summary_report = report
+        .units
+        .iter()
+        .find(|u| u.path == summary_unit.path)
+        .expect("summary report");
+    assert!(
+        summary_report
+            .findings
+            .iter()
+            .any(|f| matches!(f, Finding::DocumentLineage { detail, .. } if detail.contains("rather than a daily_report"))),
+        "{summary_report:#?}"
+    );
+
+    // 5. Summary carries duplicate daily_reports entries -> DocumentLineage.
+    let orig_rec = listed
+        .iter()
+        .find(|(n, _)| n == &summary_record_path)
+        .expect("rec")
+        .1
+        .clone();
+    let dup_rec = edit_json(&orig_rec, |env| {
+        let first = env["daily_reports"][0].clone();
+        env["daily_reports"]
+            .as_array_mut()
+            .expect("arr")
+            .push(first);
+    });
+    let dup_ch = canonical::content_hash_hex(&dup_rec);
+    let dup_chain = canonical::chain_hash_hex(None, &dup_rec).expect("chain");
+    let dup_packet = repack(
+        &listed
+            .iter()
+            .map(|(name, data)| {
+                if name == &summary_record_path {
+                    (name.clone(), dup_rec.clone())
+                } else if name == &summary_manifest_path {
+                    (
+                        name.clone(),
+                        edit_json(data, |um| {
+                            um["content_hash"] = serde_json::json!(dup_ch);
+                            um["chain_hash"] = serde_json::json!(dup_chain);
+                        }),
+                    )
+                } else if name == ARCHIVE_MANIFEST_PATH {
+                    (
+                        name.clone(),
+                        edit_json(data, |m| {
+                            for u in m["units"].as_array_mut().expect("units") {
+                                if u["path"].as_str() == Some(summary_unit.path.as_str()) {
+                                    u["content_hash"] = serde_json::json!(dup_ch);
+                                    u["chain_hash"] = serde_json::json!(dup_chain);
+                                }
+                            }
+                        }),
+                    )
+                } else {
+                    (name.clone(), data.clone())
+                }
+            })
+            .collect::<Vec<_>>(),
+    );
+    let report = export_verify::verify_archive(&dup_packet);
+    assert!(!report.verified());
+    let summary_report = report
+        .units
+        .iter()
+        .find(|u| u.path == summary_unit.path)
+        .expect("summary report");
+    assert!(
+        summary_report
+            .findings
+            .iter()
+            .any(|f| matches!(f, Finding::DocumentLineage { detail, .. } if detail.contains("out of order or duplicated"))),
+        "{summary_report:#?}"
+    );
+
+    // 6. A daily_report carrying non-empty daily_reports links -> DocumentLineage.
+    let daily_unit = &manifest.units[0];
+    let daily_record_path = format!("{}/record.json", daily_unit.path);
+    let daily_manifest_path = format!("{}/manifest.json", daily_unit.path);
+    let orig_daily = listed
+        .iter()
+        .find(|(n, _)| n == &daily_record_path)
+        .expect("daily rec")
+        .1
+        .clone();
+    let bad_daily = edit_json(&orig_daily, |env| {
+        env["daily_reports"] = serde_json::json!([{
+            "record_id": daily_unit.record_id,
+            "version_number": daily_unit.version_number,
+            "content_hash": daily_unit.content_hash,
+        }]);
+    });
+    let bd_ch = canonical::content_hash_hex(&bad_daily);
+    let bd_chain = canonical::chain_hash_hex(None, &bad_daily).expect("chain");
+    // Re-chain v2 (if present) isn't needed to observe the source-type finding on v1.
+    let bad_daily_packet = repack(
+        &listed
+            .iter()
+            .map(|(name, data)| {
+                if name == &daily_record_path {
+                    (name.clone(), bad_daily.clone())
+                } else if name == &daily_manifest_path {
+                    (
+                        name.clone(),
+                        edit_json(data, |um| {
+                            um["content_hash"] = serde_json::json!(bd_ch);
+                            um["chain_hash"] = serde_json::json!(bd_chain);
+                        }),
+                    )
+                } else if name == ARCHIVE_MANIFEST_PATH {
+                    (
+                        name.clone(),
+                        edit_json(data, |m| {
+                            for u in m["units"].as_array_mut().expect("units") {
+                                if u["path"].as_str() == Some(daily_unit.path.as_str()) {
+                                    u["content_hash"] = serde_json::json!(bd_ch);
+                                    u["chain_hash"] = serde_json::json!(bd_chain);
+                                }
+                            }
+                        }),
+                    )
+                } else {
+                    (name.clone(), data.clone())
+                }
+            })
+            .collect::<Vec<_>>(),
+    );
+    let report = export_verify::verify_archive(&bad_daily_packet);
+    assert!(!report.verified());
+    let daily_report = report
+        .units
+        .iter()
+        .find(|u| u.path == daily_unit.path)
+        .expect("daily report");
+    assert!(
+        daily_report
+            .findings
+            .iter()
+            .any(|f| matches!(f, Finding::DocumentLineage { detail, .. } if detail.contains("only weekly_summary records may carry daily_reports"))),
+        "{daily_report:#?}"
+    );
 }

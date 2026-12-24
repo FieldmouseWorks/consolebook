@@ -65,7 +65,7 @@ pub(crate) fn verify_packet_v1(
         documents: manifest.documents,
         disposition_evidence: None,
     };
-    verify_packet_body(archive, names, &normalized, report);
+    verify_packet_body(archive, names, &normalized, false, report);
 }
 
 /// Verifies a format-version 2 disposition-aware trainee packet.
@@ -90,13 +90,14 @@ pub(crate) fn verify_packet_v2(
             path: ARCHIVE_MANIFEST_PATH.to_owned(),
         });
     }
-    verify_packet_body(archive, names, &manifest, report);
+    verify_packet_body(archive, names, &manifest, true, report);
 }
 
 fn verify_packet_body(
     archive: &mut Archive<'_>,
     names: &[String],
     manifest: &PacketManifest,
+    is_v2: bool,
     report: &mut ArchiveReport,
 ) {
     report.installation_id = Some(manifest.installation_id.clone());
@@ -137,31 +138,33 @@ fn verify_packet_body(
         }
     }
     verify_documents(archive, manifest, &mut listed, report);
-    let parsed_evidence = if let Some(ev_ref) = &manifest.disposition_evidence {
-        let (doc_report, parsed) = verify_embedded_disposition_evidence(
+    if is_v2 {
+        let parsed_evidence = if let Some(ev_ref) = &manifest.disposition_evidence {
+            let (doc_report, parsed) = verify_embedded_disposition_evidence(
+                archive,
+                ev_ref,
+                &manifest.installation_id,
+                manifest.exported_at,
+                &mut listed,
+            );
+            report.disposition = Some(doc_report);
+            parsed
+        } else {
+            None
+        };
+        report.findings.extend(disposition::check_disposition_scope(
+            manifest.enrollment.id,
+            &manifest.units,
+            manifest.disposition_evidence.as_ref(),
+            parsed_evidence.as_ref(),
+        ));
+        disposition::check_summary_daily_links(
             archive,
-            ev_ref,
-            &manifest.installation_id,
-            manifest.exported_at,
-            &mut listed,
+            &manifest.units,
+            parsed_evidence.as_ref(),
+            report,
         );
-        report.disposition = Some(doc_report);
-        parsed
-    } else {
-        None
-    };
-    report.findings.extend(disposition::check_disposition_scope(
-        manifest.enrollment.id,
-        &manifest.units,
-        manifest.disposition_evidence.as_ref(),
-        parsed_evidence.as_ref(),
-    ));
-    disposition::check_summary_daily_links(
-        archive,
-        &manifest.units,
-        parsed_evidence.as_ref(),
-        report,
-    );
+    }
     unlisted_entries(names, &listed, report);
 }
 

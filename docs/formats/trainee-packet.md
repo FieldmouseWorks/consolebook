@@ -294,10 +294,11 @@ Document checks:
    are `DocumentPinHistory` findings, even when all hashes match;
    and
 9. `enrollment.json` names the manifest's `enrollment.id`;
-10. every retained weekly summary's pinned `daily_reports` links resolve to
-    carried units in the packet with matching `content_hash`, and never point
-    to a missing version or a record listed as lawfully disposed (ADR 0030 §2);
-    and
+10. in format version 2, only `weekly_summary` units carry non-empty
+    `daily_reports`, listed in strictly ascending `(record_id, version_number)`
+    order with no duplicates, each resolving to a carried `daily_report` unit
+    with matching `content_hash` and never pointing to a missing, non-daily,
+    or lawfully disposed record (ADR 0030 §3, §10); and
 11. in format version 2, when `disposition_evidence` is non-null,
     `disposition/evidence.json` exists, hashes to `disposition_evidence.sha256`,
     verifies under `docs/formats/disposition-evidence.md`, agrees with the
@@ -305,8 +306,8 @@ Document checks:
     tombstone or boundary checkpoint, lists only tombstones whose
     `enrollment_id` equals the packet's `enrollment.id`, and names no
     `record_id` that also appears as a retained unit. Version-1 packets keep
-    verifying under version-1 rules (without `disposition_evidence` or
-    `disposition/evidence.json`).
+    verifying under version-1 rules (without `disposition_evidence`,
+    `disposition/evidence.json`, or the version-2 summary-link check).
 
 `consolebook-server export verify <packet>` prints one line per unit,
 per document, and (when present) for `disposition/evidence.json`, reports
