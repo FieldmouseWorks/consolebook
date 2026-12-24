@@ -8,6 +8,7 @@ use anyhow::{Result, bail};
 use time::OffsetDateTime;
 use typst::diag::{FileError, FileResult};
 use typst::foundations::{Bytes, Datetime, Duration, Smart};
+use typst::layout::{Abs, Frame, FrameItem};
 use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
 use typst::text::{Font, FontBook};
 use typst::utils::LazyHash;
@@ -211,6 +212,7 @@ pub(super) fn compile_pdf(
     }
 
     let page_count = document.pages().len();
+    check_horizontal_bounds(&document)?;
     let options = PdfOptions {
         ident: Smart::Custom(ident.to_owned()),
         creator: Smart::Custom(Some(format!("Consolebook {}", crate::VERSION))),
@@ -232,4 +234,42 @@ pub(super) fn compile_pdf(
         bail!("typst PDF exporter produced non-PDF output");
     }
     Ok(CompiledPdf { bytes, page_count })
+}
+
+/// Fails closed if any laid-out text run extends beyond its page's right edge.
+fn check_horizontal_bounds(document: &PagedDocument) -> Result<()> {
+    for (idx, page) in document.pages().iter().enumerate() {
+        let page_width = page.frame.width();
+        check_frame_bounds(&page.frame, Abs::zero(), page_width, idx + 1)?;
+    }
+    Ok(())
+}
+
+fn check_frame_bounds(
+    frame: &Frame,
+    origin_x: Abs,
+    page_width: Abs,
+    page_number: usize,
+) -> Result<()> {
+    let tolerance = Abs::pt(1.0);
+    for (pos, item) in frame.items() {
+        let item_x = origin_x + pos.x;
+        match item {
+            FrameItem::Group(group) => {
+                check_frame_bounds(&group.frame, item_x, page_width, page_number)?;
+            }
+            FrameItem::Text(text) => {
+                let right_edge = item_x + text.width();
+                if right_edge > page_width + tolerance {
+                    bail!(
+                        "rendered PDF text on page {page_number} overflows page width ({:.1}pt > {:.1}pt)",
+                        right_edge.to_pt(),
+                        page_width.to_pt()
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }

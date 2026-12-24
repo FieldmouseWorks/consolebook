@@ -15,7 +15,7 @@ A PDF is a printable presentation of one finalized `EvaluationVersion`. The stor
 The owning service (`crates/consolebook-server/src/record_pdf.rs`) renders a finalized record version solely from its stored immutable `record_envelope::Envelope` (schemas 1 and 2) plus its stored `content_hash` and `chain_hash`.
 
 - Mutable tables (`user`, `agency`, `program`, etc.) are consulted only for domain authorization (`draft_access::may_read` / `may_read_disposed_record`) and audit subject attribution — never to rewrite historical presentation text.
-- Before rendering, stored canonical bytes are verified against `content_hash`, `chain_hash`, and the envelope's own `(record.id, record.version_number)`. Corrupted stored rows fail closed.
+- Before rendering, stored canonical bytes are verified against `content_hash`, `chain_hash`, the stored `record_schema`, the linked predecessor version's `content_hash`, and the envelope's own `(record.id, record.version_number)`. Corrupted stored rows fail closed without writing an export audit event.
 - Supported schemas: record schema 1 (ADR 0011) and record schema 2 (ADR 0013, including `daily_reports` for weekly summaries) across `daily_report`, `weekly_summary`, and `phase_evaluation`.
 
 ### 3. Renderer, template, and bundled font identity
@@ -23,8 +23,8 @@ The owning service (`crates/consolebook-server/src/record_pdf.rs`) renders a fin
 PDF rendering runs in-process inside the single static `consolebook-server` executable with no external `typst` binary and no host font discovery:
 
 - **Compiler & exporter:** pinned `typst`, `typst-layout`, and `typst-pdf` crates (0.15.x).
-- **Bundled fonts:** `typst-assets` (`fonts` feature), using `Libertinus Serif` for prose/headers and `DejaVu Sans Mono` for identifiers, timestamps, and cryptographic hashes.
-- **Template:** compiled-in `crates/consolebook-server/src/record_pdf/template.typ` reading structured data from an isolated in-memory virtual `/data.json` file (`RecordWorld`), preventing filesystem access and Typst markup injection from user-authored prose.
+- **Bundled fonts & notices:** `typst-assets` (`fonts` feature), using `Libertinus Serif` for prose/headers and `DejaVu Sans Mono` for identifiers, timestamps, and cryptographic hashes. Upstream third-party font notices (`THIRD_PARTY_NOTICES.txt`) ship in release archives alongside `LICENSE`.
+- **Template & overflow safety:** compiled-in `crates/consolebook-server/src/record_pdf/template.typ` reading structured data from an isolated in-memory virtual `/data.json` file (`RecordWorld`), preventing filesystem access and Typst markup injection from user-authored prose. Long unbroken non-whitespace runs receive deterministic zero-width break opportunities (`U+200B`), and post-layout frame checking fails closed if any text run overflows page width.
 - **Process cache hygiene:** `typst::comemo::evict(0)` executes on every render exit (including errors) so distinct record contents are never retained across requests or offline batches.
 
 ### 4. Glyph coverage fails closed
@@ -39,7 +39,7 @@ Because the bundled fonts cover Latin, extended Latin, Greek, Cyrillic, punctuat
 ### 6. Delivery, authorization, and auditing
 
 - **HTTP:** `GET /api/drafts/{id}/versions/{number}/pdf` shares `AppState::export_slots` (holding the permit for the full duration of the blocking render), enforces `draft_access::may_read`, and records a `record_exported` audit event on success (never on refusal). Unauthorized callers requesting a disposed record receive `404 no_such_record` (matching an absent record); authorized callers receive `410 disposed_record` for disposed version numbers and `404 no_such_version` outside the disposed range.
-- **Offline CLI:** `consolebook-server export pdf <archive.zip> --output <dir>` reads the archive bytes once into memory, verifies them with `export_verify::verify_archive`, and renders every retained unit from that verified in-memory buffer without reopening the path.
+- **Offline CLI:** `consolebook-server export pdf <archive.zip> --output <dir>` reads the archive bytes once into memory, verifies them with `export_verify::verify_archive`, and renders every retained unit from that verified in-memory buffer without reopening the path. Refusal errors report content-free finding counts only so malformed record prose is never echoed into logs.
 
 ## Consequences
 

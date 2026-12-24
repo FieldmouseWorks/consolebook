@@ -112,6 +112,20 @@ pub async fn render_version(
     render_version_with_permit(pool, actor_user_id, record_id, version_number, None).await
 }
 
+#[derive(sqlx::FromRow)]
+struct StoredVersionRow {
+    canonical_bytes: Vec<u8>,
+    content_hash: String,
+    chain_hash: String,
+    record_schema: i64,
+    predecessor_content_hash: Option<String>,
+}
+
+struct StoredExpectations<'a> {
+    schema: i64,
+    predecessor_content_hash: Option<&'a str>,
+}
+
 /// Same as [`render_version`], transferring ownership of an HTTP admission
 /// `permit` into the blocking Typst compile task so a disconnected client
 /// never releases the slot while rendering is still in progress.
@@ -128,29 +142,35 @@ pub async fn render_version_with_permit(
         if !draft_access::may_read(pool, actor_user_id, &record).await? {
             return Ok(Err(PdfRefusal::CapabilityRequired));
         }
-        let version: Option<(Vec<u8>, String, String)> = sqlx::query_as(
-            "SELECT canonical_bytes, content_hash, chain_hash
-             FROM evaluation_version
-             WHERE evaluation_record_id = ?1 AND version_number = ?2",
+        let version: Option<StoredVersionRow> = sqlx::query_as(
+            "SELECT v.canonical_bytes, v.content_hash, v.chain_hash, v.record_schema,
+                    p.content_hash AS predecessor_content_hash
+             FROM evaluation_version v
+             LEFT JOIN evaluation_version p ON p.id = v.predecessor_id
+             WHERE v.evaluation_record_id = ?1 AND v.version_number = ?2",
         )
         .bind(record_id)
         .bind(version_number)
         .fetch_optional(pool)
         .await
         .context("reading finalized version for PDF render")?;
-        let Some((canonical_bytes, content_hash, chain_hash)) = version else {
+        let Some(version) = version else {
             return Ok(Err(PdfRefusal::NoSuchVersion));
         };
         let envelope = verify_stored_version(
             record_id,
             version_number,
-            &canonical_bytes,
-            &content_hash,
-            &chain_hash,
+            &version.canonical_bytes,
+            &version.content_hash,
+            &version.chain_hash,
+            Some(StoredExpectations {
+                schema: version.record_schema,
+                predecessor_content_hash: version.predecessor_content_hash.as_deref(),
+            }),
         )?;
         let fingerprints = RecordFingerprints {
-            content_hash,
-            chain_hash,
+            content_hash: version.content_hash,
+            chain_hash: version.chain_hash,
         };
         let trainee_id: i64 = sqlx::query_scalar("SELECT user_id FROM enrollment WHERE id = ?1")
             .bind(record.enrollment_id)
@@ -219,6 +239,7 @@ fn verify_stored_version(
     canonical_bytes: &[u8],
     content_hash: &str,
     chain_hash: &str,
+    expected: Option<StoredExpectations<'_>>,
 ) -> Result<Envelope> {
     let computed_content = canonical::content_hash_hex(canonical_bytes);
     if computed_content != content_hash {
@@ -226,8 +247,11 @@ fn verify_stored_version(
             "stored canonical bytes for record {record_id} v{version_number} do not match content_hash"
         );
     }
-    let envelope = record_envelope::parse(canonical_bytes)
-        .with_context(|| format!("parsing envelope for record {record_id} v{version_number}"))?;
+    let envelope = record_envelope::parse(canonical_bytes).map_err(|_| {
+        anyhow::anyhow!(
+            "stored canonical bytes for record {record_id} v{version_number} are not a valid record envelope"
+        )
+    })?;
     if envelope.record.id != record_id || envelope.record.version_number != version_number {
         bail!(
             "stored envelope identity (record {} v{}) does not match requested record {record_id} v{version_number}",
@@ -235,11 +259,28 @@ fn verify_stored_version(
             envelope.record.version_number
         );
     }
-    let computed_chain = canonical::chain_hash_hex(
-        envelope.record.predecessor_content_hash.as_deref(),
-        canonical_bytes,
-    )
-    .with_context(|| format!("computing chain_hash for record {record_id} v{version_number}"))?;
+    let effective_predecessor = if let Some(expected) = expected {
+        if envelope.record.record_schema != expected.schema {
+            bail!(
+                "stored record_schema ({}) for record {record_id} v{version_number} disagrees with envelope schema ({})",
+                expected.schema,
+                envelope.record.record_schema
+            );
+        }
+        if envelope.record.predecessor_content_hash.as_deref() != expected.predecessor_content_hash
+        {
+            bail!(
+                "stored predecessor link for record {record_id} v{version_number} disagrees with envelope predecessor_content_hash"
+            );
+        }
+        expected.predecessor_content_hash
+    } else {
+        envelope.record.predecessor_content_hash.as_deref()
+    };
+    let computed_chain = canonical::chain_hash_hex(effective_predecessor, canonical_bytes)
+        .with_context(|| {
+            format!("computing chain_hash for record {record_id} v{version_number}")
+        })?;
     if computed_chain != chain_hash {
         bail!(
             "stored canonical bytes for record {record_id} v{version_number} do not match chain_hash"
@@ -273,16 +314,20 @@ pub fn render_archive_pdfs(archive_path: &Path, output_dir: &Path) -> Result<Vec
         .with_context(|| format!("reading archive {}", archive_path.display()))?;
     let report = export_verify::verify_archive(&raw);
     if !report.verified() {
-        let mut problems: Vec<String> = report.findings.iter().map(ToString::to_string).collect();
-        for unit in &report.units {
-            for finding in &unit.findings {
-                problems.push(format!("{}: {finding}", unit.path));
-            }
-        }
+        let unit_findings: usize = report.units.iter().map(|u| u.findings.len()).sum();
+        let doc_findings: usize = report.documents.iter().map(|d| d.findings.len()).sum();
+        let table_findings: usize = report.tables.iter().map(|t| t.findings.len()).sum();
+        let disp_findings = report.disposition.as_ref().map_or(0, |d| d.findings.len());
+        // Report content-free failure counts only: verifier diagnostics may
+        // carry parser details that echo malformed record fields.
         bail!(
-            "refusing to render PDFs from unverified archive {}: {}",
+            "refusing to render PDFs from unverified archive {}: {} archive, {} unit, {} document, {} table, {} disposition finding(s); run `consolebook-server export verify` to inspect",
             archive_path.display(),
-            problems.join("; ")
+            report.findings.len(),
+            unit_findings,
+            doc_findings,
+            table_findings,
+            disp_findings
         );
     }
 
@@ -315,6 +360,7 @@ pub fn render_archive_pdfs(archive_path: &Path, output_dir: &Path) -> Result<Vec
             &canonical_bytes,
             &unit.content_hash,
             &unit.chain_hash,
+            None,
         )?;
         let fingerprints = RecordFingerprints {
             content_hash: unit.content_hash.clone(),
@@ -589,20 +635,20 @@ fn build_payload(envelope: &Envelope, fingerprints: &RecordFingerprints) -> Resu
                 .unwrap_or_default(),
         },
         program: ProgramSection {
-            name: envelope.program.name.clone(),
+            name: wrap_text(&envelope.program.name, 28),
             version_number: envelope.program.version_number,
-            label: envelope.program.label.clone(),
+            label: wrap_text(&envelope.program.label, 24),
         },
         form: FormSection {
-            name: envelope.form.name.clone(),
-            instructions: envelope.form.instructions.clone(),
+            name: wrap_text(&envelope.form.name, 28),
+            instructions: wrap_text(&envelope.form.instructions, 40),
             record_type_label: record_type_label(envelope.form.record_type),
         },
         trainee: TraineeSection {
-            display_name: envelope.trainee.display_name.clone(),
-            username: envelope.trainee.username.clone(),
-            employee_id: envelope.trainee.employee_id.clone(),
-            title: envelope.trainee.title.clone(),
+            display_name: wrap_text(&envelope.trainee.display_name, 24),
+            username: wrap_text(&envelope.trainee.username, 24),
+            employee_id: wrap_text(&envelope.trainee.employee_id, 24),
+            title: wrap_text(&envelope.trainee.title, 24),
         },
         sessions: envelope.sessions.iter().map(format_session).collect(),
         rating_groups: group_ratings(&envelope.content.ratings),
@@ -611,9 +657,9 @@ fn build_payload(envelope: &Envelope, fingerprints: &RecordFingerprints) -> Resu
             .narratives
             .iter()
             .map(|n| NarrativeRow {
-                prompt: n.prompt.clone(),
+                prompt: wrap_text(&n.prompt, 36),
                 required: n.required,
-                text: n.text.clone().unwrap_or_default(),
+                text: wrap_text(n.text.as_deref().unwrap_or(""), 40),
             })
             .collect(),
         daily_reports,
@@ -775,11 +821,11 @@ fn format_rating(rating: &Rating) -> RatingRow {
         .collect();
 
     RatingRow {
-        competency_name: rating.competency.name.clone(),
-        competency_description: rating.competency.description.clone(),
-        tasks_summary: rating.competency.tasks.join("; "),
-        rating_display,
-        scale_summary,
+        competency_name: wrap_text(&rating.competency.name, 24),
+        competency_description: wrap_text(&rating.competency.description, 28),
+        tasks_summary: wrap_text(&rating.competency.tasks.join("; "), 28),
+        rating_display: wrap_text(&rating_display, 24),
+        scale_summary: wrap_text(&scale_summary, 24),
         modifiers,
     }
 }
@@ -792,9 +838,12 @@ fn format_review(rv: &ReviewDecision) -> Result<ReviewRow> {
     };
     Ok(ReviewRow {
         decision,
-        reviewer: format_user(&rv.reviewer.display_name, &rv.reviewer.username),
+        reviewer: wrap_text(
+            &format_user(&rv.reviewer.display_name, &rv.reviewer.username),
+            24,
+        ),
         decided_at_utc: format_utc(rv.decided_at)?,
-        comment: rv.comment.clone(),
+        comment: wrap_text(&rv.comment, 28),
     })
 }
 
@@ -808,14 +857,37 @@ fn format_attribution(ev: &AttributionEvent) -> Result<AttributionRow> {
     };
     Ok(AttributionRow {
         kind,
-        actor: format_user(&ev.actor.display_name, &ev.actor.username),
+        actor: wrap_text(&format_user(&ev.actor.display_name, &ev.actor.username), 28),
         to: ev
             .to
             .as_ref()
-            .map(|u| format_user(&u.display_name, &u.username))
+            .map(|u| wrap_text(&format_user(&u.display_name, &u.username), 28))
             .unwrap_or_default(),
         recorded_at_utc: format_utc(ev.recorded_at)?,
     })
+}
+
+/// Inserts deterministic zero-width break opportunities (`U+200B`) into any
+/// contiguous non-whitespace run exceeding `max_run` scalar values so unbroken
+/// strings (e.g., long IDs, URLs, or repeated digits) wrap inside the printed
+/// page width instead of overflowing.
+fn wrap_text(input: &str, max_run: usize) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut run = 0usize;
+    for ch in input.chars() {
+        if ch.is_whitespace() || ch == '\u{200B}' {
+            run = 0;
+            out.push(ch);
+            continue;
+        }
+        if run >= max_run {
+            out.push('\u{200B}');
+            run = 0;
+        }
+        out.push(ch);
+        run += 1;
+    }
+    out
 }
 
 fn format_user(display_name: &str, username: &str) -> String {

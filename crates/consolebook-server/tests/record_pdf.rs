@@ -333,10 +333,14 @@ async fn renders_deterministic_immutable_pdfs_for_schema1_schema2_amended_weekly
     // Supported Unicode (extended Latin, Greek, punctuation) + Typst markup
     // metacharacters + long multi-page narrative.
     let tricky_paragraph = "Invented shift notes with Typst chars: #heading $math$ @ref *bold* _italic_ `code` \\ <tag> /* comment */ — naïve café résumé, Ω, Δ, №, § 911.";
-    let long_narrative = (1..=35)
-        .map(|i| format!("Paragraph {i}: {tricky_paragraph}"))
-        .collect::<Vec<_>>()
-        .join("\n\n");
+    let unbroken_run = "0".repeat(250);
+    let long_narrative = format!(
+        "{}\n\nUnbroken token test: {unbroken_run}",
+        (1..=35)
+            .map(|i| format!("Paragraph {i}: {tricky_paragraph}"))
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    );
 
     let (daily_id, daily_v1_id) = fx
         .create_finalized_daily("2026-06-01", &long_narrative)
@@ -664,6 +668,36 @@ async fn pdf_authorization_auditing_unsupported_glyphs_and_offline_cli() {
         !bad_out.status.success(),
         "valid ZIP with altered record.json must fail closed"
     );
+
+    // Malformed archive whose narrative contains a sentinel token must fail
+    // closed WITHOUT echoing the sentinel into stdout or stderr logs.
+    let sentinel = "INVENTED-UNLOGGED-NARRATIVE-MARKER-9417";
+    let malformed_zip = cli_dir.path().join("malformed-narrative.zip");
+    fs::write(
+        &malformed_zip,
+        repack_with_malformed_narrative(&archive.bytes, sentinel),
+    )
+    .expect("write malformed");
+    let malformed_out = Command::new(env!("CARGO_BIN_EXE_consolebook-server"))
+        .args(["export", "pdf"])
+        .arg(&malformed_zip)
+        .arg("--output")
+        .arg(cli_dir.path().join("malformed-out"))
+        .output()
+        .expect("run malformed cli");
+    assert!(
+        !malformed_out.status.success(),
+        "malformed narrative archive must fail closed"
+    );
+    let combined_log = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&malformed_out.stdout),
+        String::from_utf8_lossy(&malformed_out.stderr)
+    );
+    assert!(
+        !combined_log.contains(sentinel),
+        "CLI error output must never disclose record content: {combined_log}"
+    );
 }
 
 #[tokio::test]
@@ -755,6 +789,7 @@ async fn disposed_record_pdf_never_discloses_existence_to_unauthorized_callers()
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn stored_hash_and_envelope_identity_corruption_fails_closed() {
     let fx = Fixture::new().await;
     let (daily_id, _) = fx
@@ -824,6 +859,92 @@ async fn stored_hash_and_envelope_identity_corruption_fails_closed() {
         id_err.to_string().contains("identity"),
         "expected identity mismatch error, got: {id_err}"
     );
+
+    // 3. Successor version v2 must fail closed when its linked predecessor v1's
+    //    stored content_hash has been corrupted, even though v2's own row and
+    //    embedded predecessor_content_hash remain internally consistent.
+    let (amended_id, _) = fx
+        .create_finalized_daily("2026-06-05", "Invented v1 narrative.")
+        .await;
+    amendments::open(&fx.pool, fx.coordinator_id, amended_id, "Invented fix.")
+        .await
+        .expect("call")
+        .expect("amend");
+    let ws = evaluation_drafts::workspace(&fx.pool, fx.cto_id, amended_id)
+        .await
+        .expect("call")
+        .expect("ws");
+    let rev2 = draft_content::save(
+        &fx.pool,
+        fx.cto_id,
+        amended_id,
+        ws.detail.revision,
+        &DraftContent {
+            ratings: vec![RatingEntry {
+                form_competency_id: ws.form.competencies[0].form_competency_id,
+                value: Some(5),
+                not_observed: false,
+                modifier_ids: Vec::new(),
+            }],
+            narratives: vec![NarrativeEntry {
+                form_narrative_id: ws.form.narratives[0].form_narrative_id,
+                text: "Invented v2 narrative.".into(),
+            }],
+        },
+    )
+    .await
+    .expect("call")
+    .expect("save v2");
+    finalization::finalize(&fx.pool, fx.coordinator_id, amended_id, rev2)
+        .await
+        .expect("call")
+        .expect("finalize v2");
+
+    sqlx::query(
+        "UPDATE evaluation_version
+         SET content_hash = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+         WHERE evaluation_record_id = ?1 AND version_number = 1",
+    )
+    .bind(amended_id)
+    .execute(&fx.pool)
+    .await
+    .expect("corrupt v1 content_hash");
+
+    let succ_err = record_pdf::render_version(&fx.pool, fx.cto_id, amended_id, 2)
+        .await
+        .expect_err("v2 must fail closed when linked predecessor v1 content_hash is corrupt");
+    assert!(
+        succ_err.to_string().contains("predecessor"),
+        "expected predecessor mismatch error, got: {succ_err}"
+    );
+    assert_eq!(fx.record_export_audit_count(amended_id).await, 0);
+}
+
+/// Repacks an export archive with a malformed `content.narratives` element
+/// carrying `sentinel`, exercising parser failure without leaking record prose.
+fn repack_with_malformed_narrative(original: &[u8], sentinel: &str) -> Vec<u8> {
+    let mut reader = ZipArchive::new(Cursor::new(original)).expect("read zip");
+    let mut out = Cursor::new(Vec::new());
+    {
+        let mut writer = ZipWriter::new(&mut out);
+        for i in 0..reader.len() {
+            let mut file = reader.by_index(i).expect("entry");
+            let name = file.name().expect("name").into_owned();
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes).expect("read");
+            if name.ends_with("/record.json") {
+                let mut val: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+                val["content"]["narratives"] = serde_json::json!([sentinel]);
+                bytes = serde_json::to_vec(&val).expect("vec");
+            }
+            writer
+                .start_file(&name, SimpleFileOptions::default())
+                .expect("start");
+            writer.write_all(&bytes).expect("write");
+        }
+        writer.finish().expect("finish");
+    }
+    out.into_inner()
 }
 
 /// Repacks an export archive as a structurally valid ZIP whose `record.json`
