@@ -776,12 +776,11 @@ fn pdf_refusal(refusal: PdfRefusal) -> ApiError {
             "capability_required",
             "rendering a record PDF takes the record's read authority",
         ),
-        PdfRefusal::UnsupportedContent(missing) => ApiError::new(
+        PdfRefusal::UnsupportedContent(missing_count) => ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "unsupported_pdf_content",
             format!(
-                "this record contains characters outside bundled PDF font coverage ({}); download the structured export archive instead",
-                record_pdf::format_missing_chars(&missing)
+                "this record contains {missing_count} distinct character(s) outside bundled PDF font coverage; download the structured export archive instead",
             ),
         ),
     }

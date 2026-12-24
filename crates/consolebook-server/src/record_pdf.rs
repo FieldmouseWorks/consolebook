@@ -53,16 +53,16 @@ pub struct RenderedPdf {
 }
 
 /// Typed refusals when rendering a record version.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PdfRefusal {
     NoSuchRecord,
     NoSuchVersion,
     DisposedRecord,
     CapabilityRequired,
     /// One or more characters in the record envelope fall outside the bundled
-    /// PDF font coverage; rendering fails closed rather than emitting missing-
-    /// glyph placeholders.
-    UnsupportedContent(Vec<char>),
+    /// PDF font coverage; carries only the distinct character count (never
+    /// record content or reversible codepoints).
+    UnsupportedContent(usize),
 }
 
 /// Renders one finalized record envelope into deterministic PDF bytes and its
@@ -70,11 +70,11 @@ pub enum PdfRefusal {
 pub fn render_envelope_detailed(
     envelope: &Envelope,
     fingerprints: &RecordFingerprints,
-) -> Result<std::result::Result<RenderedDocument, Vec<char>>> {
+) -> Result<std::result::Result<RenderedDocument, usize>> {
     let payload = build_payload(envelope, fingerprints)?;
     let uncovered = payload.uncovered_chars();
     if !uncovered.is_empty() {
-        return Ok(Err(uncovered));
+        return Ok(Err(uncovered.len()));
     }
     let data_json = serde_json::to_vec(&payload).context("serializing PDF render payload")?;
     let compiled = world::compile_pdf(
@@ -92,7 +92,7 @@ pub fn render_envelope_detailed(
 pub fn render_envelope(
     envelope: &Envelope,
     fingerprints: &RecordFingerprints,
-) -> Result<std::result::Result<Vec<u8>, Vec<char>>> {
+) -> Result<std::result::Result<Vec<u8>, usize>> {
     Ok(render_envelope_detailed(envelope, fingerprints)?.map(|doc| doc.bytes))
 }
 
@@ -368,11 +368,10 @@ pub fn render_archive_pdfs(archive_path: &Path, output_dir: &Path) -> Result<Vec
         };
         let pdf_bytes = match render_envelope(&envelope, &fingerprints)? {
             Ok(bytes) => bytes,
-            Err(missing) => bail!(
-                "record {} v{} contains characters outside bundled PDF font coverage ({}); use the structured export archive instead",
+            Err(missing_count) => bail!(
+                "record {} v{} contains {missing_count} distinct character(s) outside bundled PDF font coverage; use the structured export archive instead",
                 unit.record_id,
                 unit.version_number,
-                format_missing_chars(&missing)
             ),
         };
         let out_path = output_dir.join(pdf_file_name(unit.record_id, unit.version_number));
@@ -381,18 +380,6 @@ pub fn render_archive_pdfs(archive_path: &Path, output_dir: &Path) -> Result<Vec
         written.push(out_path);
     }
     Ok(written)
-}
-
-/// Formats missing Unicode scalar values as `U+XXXX` codepoints for operator
-/// error messages without logging record prose.
-#[must_use]
-pub fn format_missing_chars(chars: &[char]) -> String {
-    chars
-        .iter()
-        .take(8)
-        .map(|c| format!("U+{:04X}", u32::from(*c)))
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 /// Canonical download file name for one rendered record version.
@@ -635,20 +622,20 @@ fn build_payload(envelope: &Envelope, fingerprints: &RecordFingerprints) -> Resu
                 .unwrap_or_default(),
         },
         program: ProgramSection {
-            name: wrap_text(&envelope.program.name, 28),
+            name: wrap_text(&envelope.program.name, 24),
             version_number: envelope.program.version_number,
-            label: wrap_text(&envelope.program.label, 24),
+            label: wrap_text(&envelope.program.label, 14),
         },
         form: FormSection {
-            name: wrap_text(&envelope.form.name, 28),
-            instructions: wrap_text(&envelope.form.instructions, 40),
+            name: wrap_text(&envelope.form.name, 24),
+            instructions: wrap_text(&envelope.form.instructions, 36),
             record_type_label: record_type_label(envelope.form.record_type),
         },
         trainee: TraineeSection {
-            display_name: wrap_text(&envelope.trainee.display_name, 24),
-            username: wrap_text(&envelope.trainee.username, 24),
-            employee_id: wrap_text(&envelope.trainee.employee_id, 24),
-            title: wrap_text(&envelope.trainee.title, 24),
+            display_name: wrap_text(&envelope.trainee.display_name, 14),
+            username: wrap_text(&envelope.trainee.username, 14),
+            employee_id: wrap_text(&envelope.trainee.employee_id, 14),
+            title: wrap_text(&envelope.trainee.title, 14),
         },
         sessions: envelope.sessions.iter().map(format_session).collect(),
         rating_groups: group_ratings(&envelope.content.ratings),
@@ -657,9 +644,9 @@ fn build_payload(envelope: &Envelope, fingerprints: &RecordFingerprints) -> Resu
             .narratives
             .iter()
             .map(|n| NarrativeRow {
-                prompt: wrap_text(&n.prompt, 36),
+                prompt: wrap_text(&n.prompt, 32),
                 required: n.required,
-                text: wrap_text(n.text.as_deref().unwrap_or(""), 40),
+                text: wrap_text(n.text.as_deref().unwrap_or(""), 36),
             })
             .collect(),
         daily_reports,
@@ -675,9 +662,12 @@ fn build_payload(envelope: &Envelope, fingerprints: &RecordFingerprints) -> Resu
             .collect::<Result<Vec<_>>>()?,
         finalization: FinalizationSection {
             finalized_at_utc: format_utc(envelope.finalization.finalized_at)?,
-            finalized_by: format_user(
-                &envelope.finalization.finalized_by.display_name,
-                &envelope.finalization.finalized_by.username,
+            finalized_by: wrap_text(
+                &format_user(
+                    &envelope.finalization.finalized_by.display_name,
+                    &envelope.finalization.finalized_by.username,
+                ),
+                14,
             ),
             policy_summary: format_policy_summary(&envelope.finalization.policy),
         },
@@ -754,13 +744,10 @@ fn format_session(session: &Session) -> SessionRow {
     SessionRow {
         business_date: session.business_date.clone(),
         local_window,
-        timezone: session.timezone.clone(),
-        phase_label,
-        trainers,
-        disposition: session
-            .disposition
-            .clone()
-            .unwrap_or_else(|| "—".to_owned()),
+        timezone: wrap_text(&session.timezone, 14),
+        phase_label: wrap_text(&phase_label, 14),
+        trainers: wrap_text(&trainers, 14),
+        disposition: wrap_text(session.disposition.as_deref().unwrap_or("—"), 14),
     }
 }
 
@@ -815,17 +802,17 @@ fn format_rating(rating: &Rating) -> RatingRow {
         .modifiers
         .iter()
         .map(|m| ModifierRow {
-            code: m.code.clone(),
-            label: m.label.clone(),
+            code: wrap_text(&m.code, 12),
+            label: wrap_text(&m.label, 14),
         })
         .collect();
 
     RatingRow {
-        competency_name: wrap_text(&rating.competency.name, 24),
-        competency_description: wrap_text(&rating.competency.description, 28),
-        tasks_summary: wrap_text(&rating.competency.tasks.join("; "), 28),
-        rating_display: wrap_text(&rating_display, 24),
-        scale_summary: wrap_text(&scale_summary, 24),
+        competency_name: wrap_text(&rating.competency.name, 14),
+        competency_description: wrap_text(&rating.competency.description, 16),
+        tasks_summary: wrap_text(&rating.competency.tasks.join("; "), 16),
+        rating_display: wrap_text(&rating_display, 14),
+        scale_summary: wrap_text(&scale_summary, 14),
         modifiers,
     }
 }
@@ -840,10 +827,10 @@ fn format_review(rv: &ReviewDecision) -> Result<ReviewRow> {
         decision,
         reviewer: wrap_text(
             &format_user(&rv.reviewer.display_name, &rv.reviewer.username),
-            24,
+            14,
         ),
         decided_at_utc: format_utc(rv.decided_at)?,
-        comment: wrap_text(&rv.comment, 28),
+        comment: wrap_text(&rv.comment, 16),
     })
 }
 

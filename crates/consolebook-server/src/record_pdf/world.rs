@@ -236,7 +236,8 @@ pub(super) fn compile_pdf(
     Ok(CompiledPdf { bytes, page_count })
 }
 
-/// Fails closed if any laid-out text run extends beyond its page's right edge.
+/// Fails closed if any laid-out text run extends beyond its enclosing cell/box
+/// frame or the page's right edge.
 fn check_horizontal_bounds(document: &PagedDocument) -> Result<()> {
     for (idx, page) in document.pages().iter().enumerate() {
         let page_width = page.frame.width();
@@ -252,6 +253,7 @@ fn check_frame_bounds(
     page_number: usize,
 ) -> Result<()> {
     let tolerance = Abs::pt(1.0);
+    let local_limit = frame.width();
     for (pos, item) in frame.items() {
         let item_x = origin_x + pos.x;
         match item {
@@ -259,12 +261,19 @@ fn check_frame_bounds(
                 check_frame_bounds(&group.frame, item_x, page_width, page_number)?;
             }
             FrameItem::Text(text) => {
-                let right_edge = item_x + text.width();
-                if right_edge > page_width + tolerance {
+                let page_right = item_x + text.width();
+                if page_right > page_width + tolerance {
                     bail!(
                         "rendered PDF text on page {page_number} overflows page width ({:.1}pt > {:.1}pt)",
-                        right_edge.to_pt(),
+                        page_right.to_pt(),
                         page_width.to_pt()
+                    );
+                }
+                if local_limit > Abs::zero() && pos.x + text.width() > local_limit + tolerance {
+                    bail!(
+                        "rendered PDF text on page {page_number} overflows container width ({:.1}pt > {:.1}pt)",
+                        (pos.x + text.width()).to_pt(),
+                        local_limit.to_pt()
                     );
                 }
             }

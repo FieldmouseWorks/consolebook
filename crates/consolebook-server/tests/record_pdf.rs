@@ -698,6 +698,68 @@ async fn pdf_authorization_auditing_unsupported_glyphs_and_offline_cli() {
         !combined_log.contains(sentinel),
         "CLI error output must never disclose record content: {combined_log}"
     );
+
+    // Valid archive containing unsupported characters (outside bundled fonts)
+    // must fail closed and never emit reversible U+XXXX codepoints or the raw
+    // characters into CLI output.
+    let uncovered_archive = record_export::export_at(
+        &fx.pool,
+        fx.cto_id,
+        Scope::Record {
+            record_id: uncovered_id,
+        },
+        1_788_289_200,
+    )
+    .await
+    .expect("call")
+    .expect("export uncovered");
+    let uncovered_zip = cli_dir.path().join("uncovered.zip");
+    fs::write(&uncovered_zip, &uncovered_archive.bytes).expect("write uncovered");
+    let uncovered_cli = Command::new(env!("CARGO_BIN_EXE_consolebook-server"))
+        .args(["export", "pdf"])
+        .arg(&uncovered_zip)
+        .arg("--output")
+        .arg(cli_dir.path().join("uncovered-out"))
+        .output()
+        .expect("run uncovered cli");
+    assert!(
+        !uncovered_cli.status.success(),
+        "archive with unsupported glyphs must fail closed"
+    );
+    let uncovered_log = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&uncovered_cli.stdout),
+        String::from_utf8_lossy(&uncovered_cli.stderr)
+    );
+    assert!(
+        !uncovered_log.contains("日本語") && !uncovered_log.contains("U+"),
+        "CLI refusal must report counts only, never characters or reversible codepoints: {uncovered_log}"
+    );
+
+    // Wide unbroken trainee name and 50-digit finalizer must wrap inside their
+    // own grid cells without overlapping adjacent columns (enforced by world.rs
+    // container bounds checking).
+    let (v1_bytes, _, _): (Vec<u8>, String, String) = sqlx::query_as(
+        "SELECT canonical_bytes, content_hash, chain_hash FROM evaluation_version
+         WHERE evaluation_record_id = ?1 AND version_number = 1",
+    )
+    .bind(daily_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("v1 bytes");
+    let mut wide_val: serde_json::Value = serde_json::from_slice(&v1_bytes).expect("json");
+    wide_val["trainee"]["display_name"] = serde_json::json!("W".repeat(24));
+    wide_val["finalization"]["finalized_by"]["display_name"] = serde_json::json!("0".repeat(50));
+    let wide_canonical = canonical::canonical_bytes(&wide_val).expect("canonical");
+    let wide_env = record_envelope::parse(&wide_canonical).expect("wide envelope");
+    let wide_fp = RecordFingerprints {
+        content_hash: canonical::content_hash_hex(&wide_canonical),
+        chain_hash: canonical::chain_hash_hex(None, &wide_canonical).expect("chain"),
+    };
+    let wide_doc = record_pdf::render_envelope_detailed(&wide_env, &wide_fp)
+        .expect("wide adjacent metadata fields must wrap cleanly within their cell bounds")
+        .expect("rendered");
+    assert!(wide_doc.bytes.starts_with(b"%PDF-"));
 }
 
 #[tokio::test]
