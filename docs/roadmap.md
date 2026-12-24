@@ -39,8 +39,10 @@ Operability as of 0.3.0:
 
 `cargo xtask proof` runs the full local gate sequence and leaves a receipt.
 
-Material limits: confirmed disposition, tombstones, portable policy-boundary
-evidence, and deterministic PDFs remain Milestone 5 work. The restore drill has run
+Material limits: operator disposition UI, installation-export disposition
+reconciliation, and independent disposition-metadata expiration remain Milestone
+5 work (deterministic single-binary Typst PDF rendering is implemented per
+[ADR 0031](decisions/0031-deterministic-pdf-rendering.md)). The restore drill has run
 scripted on one machine, not yet on real hosts with a network share, and does
 not yet run on every release ([#119](https://github.com/FieldmouseWorks/consolebook/issues/119)).
 Pre-alpha status still applies.

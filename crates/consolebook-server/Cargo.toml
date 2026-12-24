@@ -40,6 +40,10 @@ uuid = { version = "1", features = ["v4"] }
 # so local-time resolution has the one-executable semantics ADR 0009
 # documents, on every platform.
 jiff = { version = "0.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
+typst = "0.15.1"
+typst-assets = { version = "0.15.1", features = ["fonts"] }
+typst-layout = "0.15.1"
+typst-pdf = "0.15.1"
 zip = { version = "9.0.3", default-features = false }
 
 [dev-dependencies]

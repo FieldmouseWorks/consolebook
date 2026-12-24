@@ -14,8 +14,8 @@ use consolebook_server::public_url::PublicUrl;
 use consolebook_server::serve_lock::ServeLock;
 use consolebook_server::users::{IssueRefusal, ResetOrigin};
 use consolebook_server::{
-    BUILD_COMMIT, BUILD_IDENTITY, VERSION, backup, doctor, export_verify, http, restore, scheduler,
-    sessions, setup, storage, users,
+    BUILD_COMMIT, BUILD_IDENTITY, VERSION, backup, doctor, export_verify, http, record_pdf,
+    restore, scheduler, sessions, setup, storage, users,
 };
 
 #[derive(Parser)]
@@ -150,6 +150,15 @@ enum ExportAction {
         /// Path to the export archive (.zip).
         archive: PathBuf,
     },
+    /// Render deterministic Typst PDFs for every retained record version in a
+    /// verified export or trainee-packet archive, completely offline.
+    Pdf {
+        /// Path to the export archive (.zip).
+        archive: PathBuf,
+        /// Directory where rendered PDFs will be written.
+        #[arg(short, long)]
+        output: PathBuf,
+    },
 }
 
 fn init_logging() {
@@ -213,6 +222,9 @@ async fn main() -> ExitCode {
         Command::Export {
             action: ExportAction::Verify { archive },
         } => run_export_verify(&archive),
+        Command::Export {
+            action: ExportAction::Pdf { archive, output },
+        } => run_export_pdf(&archive, &output),
         Command::SetupCode => run_setup_code(&cli.data_dir).await,
         Command::CheckPublicUrl { url } => {
             println!("{url}");
@@ -467,6 +479,15 @@ async fn run_restore(
     Ok(ExitCode::SUCCESS)
 }
 
+fn run_export_pdf(archive: &std::path::Path, output: &std::path::Path) -> Result<ExitCode> {
+    let written = record_pdf::render_archive_pdfs(archive, output)?;
+    for path in &written {
+        println!("{}", path.display());
+    }
+    eprintln!("rendered {} deterministic PDF(s)", written.len());
+    Ok(ExitCode::SUCCESS)
+}
+
 fn run_export_verify(archive: &std::path::Path) -> Result<ExitCode> {
     let bytes = std::fs::read(archive).with_context(|| format!("reading {}", archive.display()))?;
     let report = export_verify::verify_archive(&bytes);
@@ -605,7 +626,7 @@ fn print_verify_summary(report: &export_verify::ArchiveReport) -> ExitCode {
             export_verify::ArchiveContentStatus::FullyDisposed => {
                 let disp = report.disposition.as_ref().expect("disposition report");
                 println!(
-                    "consistent (fully disposed scope): 0 retained units; {} lawfully disposed record(s) (content unavailable for verification) and {} intentional policy boundary checkpoint(s); self-consistency only",
+                    "consistent (fully disposed scope): 0 retained units{documents}; {} lawfully disposed record(s) (content unavailable for verification) and {} intentional policy boundary checkpoint(s); self-consistency only",
                     disp.dispositions.len(),
                     disp.boundary_checkpoints.len()
                 );
@@ -613,7 +634,7 @@ fn print_verify_summary(report: &export_verify::ArchiveReport) -> ExitCode {
             export_verify::ArchiveContentStatus::PolicyBoundaryOnly => {
                 let disp = report.disposition.as_ref().expect("disposition report");
                 println!(
-                    "consistent (policy boundary only): 0 retained units and 0 disposed records; {} intentional policy boundary checkpoint(s) account for expired disposition metadata; self-consistency only",
+                    "consistent (policy boundary only): 0 retained units{documents} and 0 disposed records; {} intentional policy boundary checkpoint(s) account for expired disposition metadata; self-consistency only",
                     disp.boundary_checkpoints.len()
                 );
             }

@@ -39,6 +39,7 @@ pub mod programs_http;
 pub mod public_url;
 pub mod record_envelope;
 pub mod record_export;
+pub mod record_pdf;
 pub mod restore;
 pub mod scheduler;
 pub mod secrets;

@@ -26,6 +26,7 @@ use crate::export_stream::EntryBuffer;
 use crate::http::{ApiError, AppState, CurrentUser};
 use crate::installation_export;
 use crate::record_export::{self, ArchiveProduced, ExportRefusal, Scope};
+use crate::record_pdf::{self, PdfRefusal};
 use crate::trainee_packet::{self, PacketRefusal};
 
 /// How many chunks may wait between the archive's producer and the
@@ -78,6 +79,10 @@ pub(crate) fn routes() -> Router<AppState> {
         .route(
             "/api/drafts/{id}/versions/{number}/export",
             get(export_version),
+        )
+        .route(
+            "/api/drafts/{id}/versions/{number}/pdf",
+            get(export_version_pdf),
         )
         .route("/api/enrollments/{id}/export", get(export_enrollment))
         .route("/api/exports/records", get(export_installation))
@@ -717,6 +722,68 @@ async fn export_packet(
 #[derive(serde::Serialize)]
 struct MyEnrollmentsBody {
     enrollments: Vec<trainee_packet::OwnEnrollment>,
+}
+
+async fn export_version_pdf(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path((id, number)): Path<(i64, i64)>,
+) -> Result<Response, ApiError> {
+    let Ok(slot) = state.export_slots.clone().try_acquire_owned() else {
+        return Err(export_busy());
+    };
+    match record_pdf::render_version_with_permit(
+        &state.pool,
+        current.user.id,
+        id,
+        number,
+        Some(slot),
+    )
+    .await?
+    {
+        Ok(pdf) => {
+            let disposition = format!("attachment; filename=\"{}\"", pdf.file_name);
+            Ok((
+                [
+                    (header::CONTENT_TYPE, "application/pdf".to_owned()),
+                    (header::CONTENT_DISPOSITION, disposition),
+                ],
+                pdf.bytes,
+            )
+                .into_response())
+        }
+        Err(refusal) => Err(pdf_refusal(refusal)),
+    }
+}
+
+fn pdf_refusal(refusal: PdfRefusal) -> ApiError {
+    match refusal {
+        PdfRefusal::NoSuchRecord => {
+            ApiError::new(StatusCode::NOT_FOUND, "no_such_record", "no such record")
+        }
+        PdfRefusal::NoSuchVersion => ApiError::new(
+            StatusCode::NOT_FOUND,
+            "no_such_version",
+            "this record has no finalized version with that number",
+        ),
+        PdfRefusal::DisposedRecord => ApiError::new(
+            StatusCode::GONE,
+            "disposed_record",
+            "this record has been lawfully disposed and can no longer be rendered as a PDF",
+        ),
+        PdfRefusal::CapabilityRequired => ApiError::new(
+            StatusCode::FORBIDDEN,
+            "capability_required",
+            "rendering a record PDF takes the record's read authority",
+        ),
+        PdfRefusal::UnsupportedContent(missing_count) => ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "unsupported_pdf_content",
+            format!(
+                "this record contains {missing_count} distinct character(s) outside bundled PDF font coverage; download the structured export archive instead",
+            ),
+        ),
+    }
 }
 
 async fn my_enrollments(

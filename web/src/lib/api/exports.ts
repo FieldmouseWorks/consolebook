@@ -21,6 +21,11 @@ export function recordVersionExportPath(recordId: number, versionNumber: number)
 	return `/api/drafts/${recordId}/versions/${versionNumber}/export`;
 }
 
+/** Download path for a deterministic Typst PDF of one finalized version. */
+export function recordVersionPdfPath(recordId: number, versionNumber: number): string {
+	return `/api/drafts/${recordId}/versions/${versionNumber}/pdf`;
+}
+
 /** Download path for every retained version of a record. */
 export function recordExportPath(recordId: number): string {
 	return `/api/drafts/${recordId}/export`;

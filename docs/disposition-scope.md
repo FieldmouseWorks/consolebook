@@ -8,10 +8,13 @@ current SQLite table, trigger, index, and filesystem location in Consolebook to
 its disposition treatment, dependency rule, and downstream test requirement
 (`#211`–`#221`).
 
-> **Implementation status:** Policy and hold administration are implemented
-> ([ADR 0020](decisions/0020-retention-policy-and-hold-administration.md),
-> [retention.md](retention.md)). **No runtime disposition execution exists yet.**
-> This document defines the contract that `#211`–`#219` must implement and prove.
+> **Implementation status:** Policy and hold administration ([ADR 0020](decisions/0020-retention-policy-and-hold-administration.md),
+> [retention.md](retention.md)), internal confirmed disposition execution,
+> recovery ledger enforcement, disposition-aware record exports (v2), and
+> disposition-aware trainee packets (v2) are implemented. **Public runtime
+> disposition execution remains disabled** pending installation-export
+> reconciliation, independent metadata expiration, and the operator workflow
+> under [#64](https://github.com/FieldmouseWorks/consolebook/issues/64).
 
 ## 1. SQLite content and lineage inventory
 

@@ -25,6 +25,7 @@ use sqlx::{Row, SqliteConnection, SqlitePool};
 use time::OffsetDateTime;
 
 pub(crate) use container::{ArchiveWriter, canonical_json, file_name, stamp};
+pub(crate) use disposition::collect_disposition_evidence;
 pub use disposition::{DISPOSITION_EVIDENCE_PATH, DispositionEvidenceRef};
 
 use crate::audit::{self, EventKind, Subject};

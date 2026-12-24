@@ -1,8 +1,8 @@
 # Domain Model
 
 Consolebook uses a training domain with versioned agency configuration. These
-are domain concepts, not a table inventory. Disposition execution, attachments,
-and PDF presentation remain design targets; see [roadmap.md](roadmap.md).
+are domain concepts, not a table inventory. Attachments and operator disposition
+UI remain design targets; see [roadmap.md](roadmap.md).
 
 ## Configuration
 
@@ -18,7 +18,8 @@ is editable while a draft and immutable after publication. It contains:
 - narrative requirements;
 - completion rules.
 
-PDF template/font metadata remains part of the planned rendering work.
+PDF rendering uses the compiled-in Typst template and bundled fonts from the
+stored immutable record envelope (ADR 0031).
 
 Changes to published configuration require a new draft ProgramVersion, then
 publication. Existing enrollments never float silently to it.

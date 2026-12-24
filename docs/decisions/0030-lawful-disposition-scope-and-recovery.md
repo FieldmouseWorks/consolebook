@@ -306,9 +306,44 @@ itself, so a file verified alone says what it holds:
   version is shared by both manifests: trainee packets and installation
   exports carry the same unit manifest, so the unit manifest now has its own
   version, bumped only when its own shape changes.
-- **Other export families.** Trainee packets (`#216`) and installation
-  exports (`#217`) reconcile separately; public destruction stays unexposed
-  until every family agrees.
+- **Other export families.** Trainee packets (§10) and installation exports
+  (`#217`) reconcile separately; public destruction stays unexposed until
+  every family agrees.
+
+### 10. Trainee packet format version 2
+
+The trainee packet ([ADR 0015](0015-trainee-packet.md),
+[format](../formats/trainee-packet.md)) carries enrollment-scoped disposition
+evidence alongside the enrollment's retained units and four documents:
+
+- **Shape.** Packet-manifest `format_version` 2 adds `disposition_evidence`,
+  the same `{path, sha256}` reference to `disposition/evidence.json` used by
+  record exports v2 (§9), or `null` when the enrollment has no disposed
+  records and the installation carries no policy boundary checkpoints. The
+  four closed packet documents (`acknowledgments`, `amendments`, `enrollment`,
+  `signoffs`) keep their exact schemas.
+- **Disposed lineage and retained history.** Disposing a record destroys its
+  versions, acknowledgments, and amendments (§2), so `packet/acknowledgments.json`
+  and `packet/amendments.json` carry acts for retained units only and never
+  retain destroyed responses or amendment reasons. `packet/enrollment.json`
+  and `packet/signoffs.json` remain intact even when every evaluation record
+  in the enrollment has been lawfully disposed.
+- **Pinned summary-daily integrity.** Because a daily report cannot be
+  disposed while any retained weekly summary version — current or superseded —
+  still links it (§3), disposition preview and execution discover referencing
+  summaries across both `summary_daily_link` and retained summary envelopes,
+  and format-version-2 packet verification checks that only `weekly_summary`
+  records carry `daily_reports` links, in strictly ascending `(record_id,
+  version_number)` order without duplicates, resolving to carried
+  `daily_report` units with matching `content_hash` and never pointing to a
+  missing, non-daily, or lawfully disposed record.
+- **Coherence.** Units, all four packet documents, and disposition evidence
+  are collected inside one SQLite read transaction, so a concurrent
+  disposition lands wholly before or wholly after the packet snapshot.
+- **Compatibility.** Format-version 1 packets continue verifying under their
+  own schema (without `disposition_evidence` or `disposition/evidence.json`),
+  pinned against a committed golden version-1 packet produced by the
+  version-1 build. Any unsupported version is refused by name.
 
 ## Consequences
 
