@@ -736,9 +736,10 @@ async fn pdf_authorization_auditing_unsupported_glyphs_and_offline_cli() {
         "CLI refusal must report counts only, never characters or reversible codepoints: {uncovered_log}"
     );
 
-    // Wide unbroken trainee name and 50-digit finalizer must wrap inside their
-    // own grid cells without overlapping adjacent columns (enforced by world.rs
-    // container bounds checking).
+    // Wide unbroken trainee name (including NBSP-joined wide letters), 50-digit
+    // finalizer, wide session phase & trainer names, and 80-W competency category
+    // must all wrap cleanly with zero text-run overlap or page overflow (enforced
+    // geometrically by world.rs::check_horizontal_bounds).
     let (v1_bytes, _, _): (Vec<u8>, String, String) = sqlx::query_as(
         "SELECT canonical_bytes, content_hash, chain_hash FROM evaluation_version
          WHERE evaluation_record_id = ?1 AND version_number = 1",
@@ -748,8 +749,15 @@ async fn pdf_authorization_auditing_unsupported_glyphs_and_offline_cli() {
     .await
     .expect("v1 bytes");
     let mut wide_val: serde_json::Value = serde_json::from_slice(&v1_bytes).expect("json");
-    wide_val["trainee"]["display_name"] = serde_json::json!("W".repeat(24));
+    wide_val["trainee"]["display_name"] =
+        serde_json::json!(format!("{}\u{00A0}{}", "W".repeat(12), "W".repeat(12)));
     wide_val["finalization"]["finalized_by"]["display_name"] = serde_json::json!("0".repeat(50));
+    wide_val["sessions"][0]["phase"] = serde_json::json!({
+        "name": "W".repeat(23),
+        "presentation_number": 1
+    });
+    wide_val["sessions"][0]["trainers"][0]["display_name"] = serde_json::json!("M".repeat(14));
+    wide_val["content"]["ratings"][0]["competency"]["category"] = serde_json::json!("W".repeat(80));
     let wide_canonical = canonical::canonical_bytes(&wide_val).expect("canonical");
     let wide_env = record_envelope::parse(&wide_canonical).expect("wide envelope");
     let wide_fp = RecordFingerprints {
@@ -757,7 +765,7 @@ async fn pdf_authorization_auditing_unsupported_glyphs_and_offline_cli() {
         chain_hash: canonical::chain_hash_hex(None, &wide_canonical).expect("chain"),
     };
     let wide_doc = record_pdf::render_envelope_detailed(&wide_env, &wide_fp)
-        .expect("wide adjacent metadata fields must wrap cleanly within their cell bounds")
+        .expect("wide adjacent metadata, session, and category fields must render without overlap")
         .expect("rendered");
     assert!(wide_doc.bytes.starts_with(b"%PDF-"));
 }

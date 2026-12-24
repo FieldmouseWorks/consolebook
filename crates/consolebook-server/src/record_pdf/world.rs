@@ -236,49 +236,74 @@ pub(super) fn compile_pdf(
     Ok(CompiledPdf { bytes, page_count })
 }
 
-/// Fails closed if any laid-out text run extends beyond its enclosing cell/box
-/// frame or the page's right edge.
+/// Fails closed if any laid-out text run extends beyond the page width or
+/// overlaps an adjacent text run on the same line (catching grid/table cell
+/// collisions even when Typst inlines cells into a wider parent frame).
 fn check_horizontal_bounds(document: &PagedDocument) -> Result<()> {
+    let tolerance = Abs::pt(1.0);
     for (idx, page) in document.pages().iter().enumerate() {
+        let page_number = idx + 1;
         let page_width = page.frame.width();
-        check_frame_bounds(&page.frame, Abs::zero(), page_width, idx + 1)?;
+        let mut boxes = Vec::new();
+        collect_text_boxes(&page.frame, Abs::zero(), Abs::zero(), &mut boxes);
+        for &(x1, x2, _, _) in &boxes {
+            if x2 > page_width + tolerance {
+                bail!(
+                    "rendered PDF text on page {page_number} overflows page width ({:.1}pt > {:.1}pt)",
+                    x2.to_pt(),
+                    page_width.to_pt()
+                );
+            }
+            if x1 < -tolerance {
+                bail!(
+                    "rendered PDF text on page {page_number} extends past left edge ({:.1}pt)",
+                    x1.to_pt()
+                );
+            }
+        }
+        for i in 0..boxes.len() {
+            let (ax1, ax2, ay, a_size) = boxes[i];
+            for &(bx1, bx2, by, b_size) in &boxes[i + 1..] {
+                let same_line = (ay - by).abs() < a_size.min(b_size) * 0.5;
+                let x_overlap = ax1 < bx2 - tolerance && bx1 < ax2 - tolerance;
+                if same_line && x_overlap {
+                    bail!(
+                        "rendered PDF text runs overlap on page {page_number} (y={:.1}pt vs {:.1}pt, x=[{:.1}..{:.1}] vs [{:.1}..{:.1}])",
+                        ay.to_pt(),
+                        by.to_pt(),
+                        ax1.to_pt(),
+                        ax2.to_pt(),
+                        bx1.to_pt(),
+                        bx2.to_pt()
+                    );
+                }
+            }
+        }
     }
     Ok(())
 }
 
-fn check_frame_bounds(
+fn collect_text_boxes(
     frame: &Frame,
     origin_x: Abs,
-    page_width: Abs,
-    page_number: usize,
-) -> Result<()> {
-    let tolerance = Abs::pt(1.0);
-    let local_limit = frame.width();
+    origin_y: Abs,
+    out: &mut Vec<(Abs, Abs, Abs, Abs)>,
+) {
     for (pos, item) in frame.items() {
-        let item_x = origin_x + pos.x;
+        let x = origin_x + pos.x;
+        let y = origin_y + pos.y;
         match item {
             FrameItem::Group(group) => {
-                check_frame_bounds(&group.frame, item_x, page_width, page_number)?;
+                collect_text_boxes(&group.frame, x, y, out);
             }
             FrameItem::Text(text) => {
-                let page_right = item_x + text.width();
-                if page_right > page_width + tolerance {
-                    bail!(
-                        "rendered PDF text on page {page_number} overflows page width ({:.1}pt > {:.1}pt)",
-                        page_right.to_pt(),
-                        page_width.to_pt()
-                    );
+                let width = text.width();
+                if width <= Abs::zero() {
+                    continue;
                 }
-                if local_limit > Abs::zero() && pos.x + text.width() > local_limit + tolerance {
-                    bail!(
-                        "rendered PDF text on page {page_number} overflows container width ({:.1}pt > {:.1}pt)",
-                        (pos.x + text.width()).to_pt(),
-                        local_limit.to_pt()
-                    );
-                }
+                out.push((x, x + width, y, text.size));
             }
             _ => {}
         }
     }
-    Ok(())
 }

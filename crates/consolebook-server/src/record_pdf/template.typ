@@ -169,7 +169,7 @@
 #if data.sessions.len() > 0 {
   section-heading("Covered Training Sessions")
   table(
-    columns: (auto, auto, auto, 1fr, auto),
+    columns: (68pt, 102pt, 1fr, 1fr, 76pt),
     inset: 6pt,
     stroke: 0.5pt + border,
     fill: (_, y) => if y == 0 { surface } else { none },

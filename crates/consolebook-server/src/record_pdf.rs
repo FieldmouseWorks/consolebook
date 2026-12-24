@@ -632,10 +632,10 @@ fn build_payload(envelope: &Envelope, fingerprints: &RecordFingerprints) -> Resu
             record_type_label: record_type_label(envelope.form.record_type),
         },
         trainee: TraineeSection {
-            display_name: wrap_text(&envelope.trainee.display_name, 14),
-            username: wrap_text(&envelope.trainee.username, 14),
-            employee_id: wrap_text(&envelope.trainee.employee_id, 14),
-            title: wrap_text(&envelope.trainee.title, 14),
+            display_name: wrap_text(&envelope.trainee.display_name, 12),
+            username: wrap_text(&envelope.trainee.username, 12),
+            employee_id: wrap_text(&envelope.trainee.employee_id, 12),
+            title: wrap_text(&envelope.trainee.title, 12),
         },
         sessions: envelope.sessions.iter().map(format_session).collect(),
         rating_groups: group_ratings(&envelope.content.ratings),
@@ -667,7 +667,7 @@ fn build_payload(envelope: &Envelope, fingerprints: &RecordFingerprints) -> Resu
                     &envelope.finalization.finalized_by.display_name,
                     &envelope.finalization.finalized_by.username,
                 ),
-                14,
+                12,
             ),
             policy_summary: format_policy_summary(&envelope.finalization.policy),
         },
@@ -744,10 +744,10 @@ fn format_session(session: &Session) -> SessionRow {
     SessionRow {
         business_date: session.business_date.clone(),
         local_window,
-        timezone: wrap_text(&session.timezone, 14),
-        phase_label: wrap_text(&phase_label, 14),
-        trainers: wrap_text(&trainers, 14),
-        disposition: wrap_text(session.disposition.as_deref().unwrap_or("—"), 14),
+        timezone: wrap_text(&session.timezone, 10),
+        phase_label: wrap_text(&phase_label, 10),
+        trainers: wrap_text(&trainers, 10),
+        disposition: wrap_text(session.disposition.as_deref().unwrap_or("—"), 8),
     }
 }
 
@@ -768,7 +768,7 @@ fn group_ratings(ratings: &[Rating]) -> Vec<RatingGroup> {
         .into_iter()
         .filter_map(|category| {
             grouped.remove(&category).map(|rows| RatingGroup {
-                category,
+                category: wrap_text(&category, 32),
                 ratings: rows,
             })
         })
@@ -855,14 +855,14 @@ fn format_attribution(ev: &AttributionEvent) -> Result<AttributionRow> {
 }
 
 /// Inserts deterministic zero-width break opportunities (`U+200B`) into any
-/// contiguous non-whitespace run exceeding `max_run` scalar values so unbroken
-/// strings (e.g., long IDs, URLs, or repeated digits) wrap inside the printed
-/// page width instead of overflowing.
+/// contiguous non-breaking run exceeding `max_run` scalar values so unbroken
+/// strings (including runs joined by non-breaking spaces like `U+00A0`) wrap
+/// inside their cell and page widths without overflowing or overlapping.
 fn wrap_text(input: &str, max_run: usize) -> String {
     let mut out = String::with_capacity(input.len());
     let mut run = 0usize;
     for ch in input.chars() {
-        if ch.is_whitespace() || ch == '\u{200B}' {
+        if matches!(ch, ' ' | '\t' | '\n' | '\r' | '\u{200B}') {
             run = 0;
             out.push(ch);
             continue;
