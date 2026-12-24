@@ -37,7 +37,7 @@ cargo run -p consolebook-server -- --data-dir ./data serve
 ```
 
 ```sh
-(cd web && npm run dev)
+(cd web && npm ci && npm run dev)
 ```
 
 For focused checks while iterating:
@@ -71,6 +71,7 @@ Non-trivial implementation, bug, refactor, documentation, operations, and
 maintenance work uses one primary GitHub issue, an issue-linked branch, and a
 pull request. Never push repository changes directly to `main`.
 
+- Inspect the checkout and existing PR reviews; preserve unrelated edits.
 - Search open and closed issues before filing a new one.
 - Discuss broad domain or architecture changes before writing a large patch.
 - Open PRs ready for review (not as drafts) and keep one task per PR rather
@@ -82,11 +83,12 @@ pull request. Never push repository changes directly to `main`.
 GitHub enforces the following on `main`:
 
 - `main` changes only by squash-merged pull request with linear history, every
-  review conversation resolved, and no force push or deletion.
-- Required checks: `fmt-clippy-test` (`pr-gate.yml`), and `build-x86_64` and
-  `build-aarch64` (`release.yml`). Renaming or removing these jobs, or changing
-  the build matrix, leaves merges waiting on a check that never reports; update
-  the ruleset in the same change.
+  review conversation resolved, and no force push or deletion. Administrators
+  bypass only by merging a pull request, never by pushing.
+- Required checks, on a branch up to date with `main`: `fmt-clippy-test`
+  (`pr-gate.yml`), and `build-x86_64` and `build-aarch64` (`release.yml`).
+  Renaming or removing these jobs, or changing the build matrix, leaves merges
+  waiting on a check that never reports; update the ruleset in the same change.
 - Tags `v*` cannot be deleted, updated, or moved, and published releases are
   immutable, so the release draft-upload-then-publish order is load-bearing.
 - Actions must be GitHub-owned, or allowlisted here: burrow's `house` action
@@ -127,10 +129,10 @@ Keep modules focused on a domain capability. For Rust source files:
 
 ### Correct the class, not the instance
 
-Contributors extend the patterns they read, so the codebase is the most
-durable instruction in the repository. Whenever a review or failing check
-exposes a recurring mistake, fix the class at the strongest rung that applies,
-and name the rung in the PR:
+Agents and people extend the patterns they read, so the codebase is the most
+durable instruction in the repository. Whenever a review, a failing check, or a
+corrected agent exposes a recurring mistake, fix the class at the strongest
+rung that applies, and name the rung in the PR:
 
 1. **Codebase.** Make the mistake unrepresentable: a type, an exhaustive match,
    one owning API, a schema constraint or trigger.
