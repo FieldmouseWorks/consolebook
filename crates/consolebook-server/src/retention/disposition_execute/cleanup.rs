@@ -522,7 +522,7 @@ async fn ensure_clean_off_server_copy(
             ));
         }
     }
-    if let Err(err) = backup_copy::copy_snapshot_with_data_dir(
+    if let Err(err) = backup_copy::copy_snapshot_holding_lock(
         &backups.data_dir,
         clean_snapshot,
         copy_dir,

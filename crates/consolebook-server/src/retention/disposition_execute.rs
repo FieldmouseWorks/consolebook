@@ -12,32 +12,12 @@
 
 mod cleanup;
 
-use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, LazyLock, Mutex as StdMutex};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use time::OffsetDateTime;
-use tokio::sync::Mutex as AsyncMutex;
-
-/// Per-installation execution/recovery serialization lock so overlapping
-/// `execute_disposition` and `retry_disposition_run` requests cannot race on
-/// `VACUUM`, the durable recovery ledger, or controlled backup directories.
-static INSTALLATION_LOCKS: LazyLock<StdMutex<HashMap<PathBuf, Arc<AsyncMutex<()>>>>> =
-    LazyLock::new(|| StdMutex::new(HashMap::new()));
-
-fn installation_lock(backups: &BackupSettings) -> Arc<AsyncMutex<()>> {
-    let key = std::fs::canonicalize(backups.data_dir.root())
-        .unwrap_or_else(|_| backups.data_dir.root().to_path_buf());
-    let mut map = INSTALLATION_LOCKS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    map.entry(key)
-        .or_insert_with(|| Arc::new(AsyncMutex::new(())))
-        .clone()
-}
 
 use super::disposition_preview::{DispositionPreview, DispositionPreviewInput, build_preview};
 use super::{RetentionRefusal, authorized_read, authorized_write, text_problem};
@@ -48,7 +28,7 @@ use crate::disposition_evidence::{
     DispositionErrorCode, DispositionMethod, DispositionOutcome, DispositionReasonCode,
     DispositionRunState,
 };
-use crate::disposition_recovery::EXTERNAL_COPIES_NON_GUARANTEE;
+use crate::disposition_recovery::{EXTERNAL_COPIES_NON_GUARANTEE, installation_lock};
 use crate::storage;
 
 /// Deterministic fault-injection points for crash/recovery boundary tests.
@@ -111,20 +91,21 @@ impl DispositionExecutionReport {
     }
 }
 
-/// Executes a confirmed lawful disposition at the current UTC instant.
+/// Executes a confirmed lawful disposition at the current UTC instant
+/// (sampled after acquiring the per-installation lock and write transaction so
+/// a queued request cannot accept a confirmation that expired while waiting).
 pub async fn execute_disposition(
     pool: &SqlitePool,
     actor: i64,
     input: &DispositionExecutionInput,
     backups: &BackupSettings,
 ) -> Result<Result<DispositionExecutionReport, RetentionRefusal>> {
-    let now = OffsetDateTime::now_utc().unix_timestamp();
-    execute_disposition_with_fault(
+    execute_disposition_inner(
         pool,
         actor,
         input,
         backups,
-        now,
+        None,
         DispositionExecutionFault::None,
     )
     .await
@@ -138,12 +119,12 @@ pub async fn execute_disposition_at(
     backups: &BackupSettings,
     executed_at: i64,
 ) -> Result<Result<DispositionExecutionReport, RetentionRefusal>> {
-    execute_disposition_with_fault(
+    execute_disposition_inner(
         pool,
         actor,
         input,
         backups,
-        executed_at,
+        Some(executed_at),
         DispositionExecutionFault::None,
     )
     .await
@@ -159,12 +140,24 @@ pub async fn execute_disposition_with_fault(
     executed_at: i64,
     fault: DispositionExecutionFault,
 ) -> Result<Result<DispositionExecutionReport, RetentionRefusal>> {
-    let lock = installation_lock(backups);
+    execute_disposition_inner(pool, actor, input, backups, Some(executed_at), fault).await
+}
+
+async fn execute_disposition_inner(
+    pool: &SqlitePool,
+    actor: i64,
+    input: &DispositionExecutionInput,
+    backups: &BackupSettings,
+    explicit_time: Option<i64>,
+    fault: DispositionExecutionFault,
+) -> Result<Result<DispositionExecutionReport, RetentionRefusal>> {
+    let lock = installation_lock(&backups.data_dir);
     let _serial = lock.lock().await;
     let mut tx = match authorized_write(pool, actor, Capability::ExecuteDisposition).await? {
         Ok(tx) => tx,
         Err(refusal) => return Ok(Err(refusal)),
     };
+    let executed_at = explicit_time.unwrap_or_else(|| OffsetDateTime::now_utc().unix_timestamp());
 
     if let Some(problems) = validate_execution_input(input) {
         return storage::refuse(tx, RetentionRefusal::Invalid(problems)).await;
@@ -254,13 +247,12 @@ pub async fn retry_disposition_run(
     run_id: i64,
     backups: &BackupSettings,
 ) -> Result<Result<DispositionExecutionReport, RetentionRefusal>> {
-    let now = OffsetDateTime::now_utc().unix_timestamp();
-    retry_disposition_run_with_fault(
+    retry_disposition_run_inner(
         pool,
         actor,
         run_id,
         backups,
-        now,
+        None,
         DispositionExecutionFault::None,
     )
     .await
@@ -275,12 +267,12 @@ pub async fn retry_disposition_run_at(
     backups: &BackupSettings,
     retried_at: i64,
 ) -> Result<Result<DispositionExecutionReport, RetentionRefusal>> {
-    retry_disposition_run_with_fault(
+    retry_disposition_run_inner(
         pool,
         actor,
         run_id,
         backups,
-        retried_at,
+        Some(retried_at),
         DispositionExecutionFault::None,
     )
     .await
@@ -296,8 +288,20 @@ pub async fn retry_disposition_run_with_fault(
     retried_at: i64,
     fault: DispositionExecutionFault,
 ) -> Result<Result<DispositionExecutionReport, RetentionRefusal>> {
-    let lock = installation_lock(backups);
+    retry_disposition_run_inner(pool, actor, run_id, backups, Some(retried_at), fault).await
+}
+
+async fn retry_disposition_run_inner(
+    pool: &SqlitePool,
+    actor: i64,
+    run_id: i64,
+    backups: &BackupSettings,
+    explicit_time: Option<i64>,
+    fault: DispositionExecutionFault,
+) -> Result<Result<DispositionExecutionReport, RetentionRefusal>> {
+    let lock = installation_lock(&backups.data_dir);
     let _serial = lock.lock().await;
+    let retried_at = explicit_time.unwrap_or_else(|| OffsetDateTime::now_utc().unix_timestamp());
     // Check authority, run state, and disposed record IDs inside one governed
     // read transaction (ADR 0030 §1); Phase 4 re-checks authority inside its
     // `BEGIN IMMEDIATE` completion write transaction.

@@ -15,15 +15,37 @@
 pub mod ledger;
 pub mod progress;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex as StdMutex};
 
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
+use tokio::sync::Mutex as AsyncMutex;
 
 use crate::backup_copy;
 use crate::data_dir::DataDir;
 use crate::storage;
+
+/// Per-installation serialization lock shared across disposition execution,
+/// disposition recovery retries, and off-server backup/ledger publication so
+/// concurrent operations never race on `VACUUM`, the durable recovery ledger,
+/// or controlled copy directories.
+static INSTALLATION_LOCKS: LazyLock<StdMutex<HashMap<PathBuf, Arc<AsyncMutex<()>>>>> =
+    LazyLock::new(|| StdMutex::new(HashMap::new()));
+
+/// Returns the per-installation serialization lock keyed on the canonicalized
+/// data directory root.
+pub(crate) fn installation_lock(data_dir: &DataDir) -> Arc<AsyncMutex<()>> {
+    let key =
+        std::fs::canonicalize(data_dir.root()).unwrap_or_else(|_| data_dir.root().to_path_buf());
+    let mut map = INSTALLATION_LOCKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    map.entry(key)
+        .or_insert_with(|| Arc::new(AsyncMutex::new(())))
+        .clone()
+}
 
 pub use ledger::{
     DISPOSITION_LEDGER_FILENAME, DISPOSITION_LEDGER_FORMAT, DISPOSITION_LEDGER_FORMAT_VERSION,
