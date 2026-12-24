@@ -333,17 +333,60 @@ pub(super) async fn read_referencing_summaries(
     conn: &mut SqliteConnection,
     record_id: i64,
 ) -> Result<Vec<i64>> {
-    sqlx::query_scalar(
+    let mut summaries: BTreeSet<i64> = sqlx::query_scalar::<_, i64>(
         "SELECT DISTINCT l.summary_record_id
          FROM summary_daily_link l
          JOIN evaluation_version v ON v.id = l.daily_version_id
-         WHERE v.evaluation_record_id = ?1
-         ORDER BY l.summary_record_id ASC",
+         WHERE v.evaluation_record_id = ?1",
     )
     .bind(record_id)
     .fetch_all(&mut *conn)
     .await
-    .context("reading referencing weekly summaries")
+    .context("reading referencing weekly summaries")?
+    .into_iter()
+    .collect();
+
+    // Retained historical weekly-summary versions keep their pinned
+    // `daily_reports` inside immutable `canonical_bytes` even if a later
+    // amendment removed the row from `summary_daily_link`. Disposing a daily
+    // still pinned by any retained summary version would leave a broken
+    // reference in trainee packets (ADR 0030 §3, §10).
+    let enrollment_id: Option<i64> =
+        sqlx::query_scalar("SELECT enrollment_id FROM evaluation_record WHERE id = ?1")
+            .bind(record_id)
+            .fetch_optional(&mut *conn)
+            .await
+            .context("reading target record enrollment for summary dependency scan")?;
+    if let Some(enrollment_id) = enrollment_id {
+        let rows = sqlx::query(
+            "SELECT v.evaluation_record_id, v.canonical_bytes
+             FROM evaluation_version v
+             JOIN evaluation_record r ON r.id = v.evaluation_record_id
+             JOIN evaluation_form f ON f.id = r.evaluation_form_id
+             WHERE r.enrollment_id = ?1
+               AND f.record_type = 'weekly_summary'",
+        )
+        .bind(enrollment_id)
+        .fetch_all(&mut *conn)
+        .await
+        .context("reading retained weekly summary versions for dependency scan")?;
+        for row in rows {
+            let summary_record_id: i64 = row.get("evaluation_record_id");
+            let bytes: Vec<u8> = row.get("canonical_bytes");
+            let envelope = crate::record_envelope::parse(&bytes).with_context(|| {
+                format!(
+                    "parsing retained weekly summary {summary_record_id} envelope for dependency check"
+                )
+            })?;
+            if let crate::record_envelope::DailyReports::Present(links) = envelope.daily_reports
+                && links.iter().any(|link| link.record_id == record_id)
+            {
+                summaries.insert(summary_record_id);
+            }
+        }
+    }
+
+    Ok(summaries.into_iter().collect())
 }
 
 pub(super) async fn read_target_watermarks(

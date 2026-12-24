@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io::Cursor;
 
+pub(crate) use record::verify_embedded_disposition_evidence;
 pub use record::{ArchiveContentStatus, DispositionReport};
 
 use serde::{Deserialize, Serialize};
@@ -34,7 +35,9 @@ use crate::record_export::{
     Scope, UNIT_FORMAT, UNIT_FORMAT_VERSION, UNIT_MANIFEST_FILE, UnitEntry, UnitManifest,
     canonical_json, unit_path,
 };
-use crate::trainee_packet::{DocumentKind, PACKET_FORMAT, PACKET_FORMAT_VERSION};
+use crate::trainee_packet::{
+    DocumentKind, LEGACY_PACKET_FORMAT_VERSION, PACKET_FORMAT, PACKET_FORMAT_VERSION,
+};
 use crate::zip_container::{Archive, central_directory_names, read_entry};
 
 /// One thing a verifier found wrong. The verdict derives from the
@@ -556,8 +559,21 @@ pub fn verify_archive(bytes: &[u8]) -> ArchiveReport {
         (ARCHIVE_FORMAT, FORMAT_VERSION) => {
             record::verify_record_export_v2(&mut archive, &names, &manifest_bytes, &mut report);
         }
+        (PACKET_FORMAT, LEGACY_PACKET_FORMAT_VERSION) => {
+            crate::packet_verify::verify_packet_v1(
+                &mut archive,
+                &names,
+                &manifest_bytes,
+                &mut report,
+            );
+        }
         (PACKET_FORMAT, PACKET_FORMAT_VERSION) => {
-            crate::packet_verify::verify_packet(&mut archive, &names, &manifest_bytes, &mut report);
+            crate::packet_verify::verify_packet_v2(
+                &mut archive,
+                &names,
+                &manifest_bytes,
+                &mut report,
+            );
         }
         (INSTALLATION_FORMAT, 1 | 2 | 3 | 4 | INSTALLATION_FORMAT_VERSION) => {
             crate::installation_verify::verify_installation(
