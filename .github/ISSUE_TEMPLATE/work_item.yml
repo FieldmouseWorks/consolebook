@@ -1,29 +1,29 @@
-name: Work item
-description: Track an implementation, refactor, documentation, operations, or maintenance slice.
+name: Feature or work item
+description: Propose an improvement, feature, refactor, or documentation slice.
 body:
   - type: markdown
     attributes:
       value: |
-        Use one issue as the work record for a bounded outcome. Link durable roadmap, design, or decision documents instead of copying their contents here.
+        Use one issue for a bounded outcome. Link existing docs, ADRs, or roadmap sections instead of copying them.
   - type: checkboxes
     id: existing_issue
     attributes:
       label: Existing issue check
       options:
-        - label: I searched open and closed issues for this work.
+        - label: I searched open and closed issues for this topic.
           required: true
   - type: textarea
     id: problem
     attributes:
-      label: Problem or outcome
-      description: What needs to change, and why is this work worth doing now?
+      label: Problem or goal
+      description: What should improve, and why is it worth doing?
     validations:
       required: true
   - type: textarea
     id: scope
     attributes:
       label: Scope
-      description: State both the in-scope result and important out-of-scope work.
+      description: What is in scope (and anything intentionally left out of scope)?
       placeholder: |
         In scope:
         - ...
@@ -36,7 +36,7 @@ body:
     id: acceptance
     attributes:
       label: Acceptance criteria
-      description: List observable conditions that must be true before this issue closes.
+      description: Observable conditions that must be true before this issue closes.
       placeholder: |
         - [ ] ...
         - [ ] ...
@@ -46,28 +46,23 @@ body:
     id: proof
     attributes:
       label: Expected proof
-      description: List the tests or verification expected before closeout.
+      description: Tests or verification checks expected before closeout.
       placeholder: |
         - `cargo test --workspace`
+        - `cargo xtask proof`
     validations:
       required: true
   - type: textarea
-    id: execution
-    attributes:
-      label: Execution record
-      description: For dependent work, this issue body owns the canonical graph described in docs/workflow.md. A simple change needs only a short plan. Link receipts in comments; do not duplicate the live graph in the PR.
-      placeholder: |
-        Authority and source:
-        Owner-set effort budget and source (if any; carries across children and resumptions):
-        Continuation boundary:
-        Nodes: ID | outcome | dependencies | role/owner | effort | inputs | acceptance | state | evidence
-        Next action:
-    validations:
-      required: false
-  - type: textarea
     id: related
     attributes:
-      label: Related roadmap, decisions, or issues
-      description: Link durable repository docs and any parent, blocking, or follow-up issues.
+      label: Related docs, ADRs, or issues
+      description: Link relevant roadmap items, ADRs, or related issues if known.
     validations:
       required: false
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy check
+      options:
+        - label: This issue contains no real training records, personnel information, operational narratives, or credentials; all examples are invented.
+          required: true
