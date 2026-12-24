@@ -36,7 +36,8 @@ why the version is being adopted. Consolebook supplies no default schedule.
   policy. Their execution and event expiry arrive with the disposition work.
 - Periods are elapsed 24-hour days, not calendar-month/year arithmetic.
 - **Retain** authorizes no destruction; **Destroy** records schedule intent
-  subject to holds and the future confirmed-disposition workflow.
+  subject to holds, separate disposition execution authority, and exact-scope
+  confirmation.
 
 Saving creates an immutable version. Revisions preserve earlier versions. If
 someone else changes the current policy while it is being edited, the save
@@ -63,12 +64,13 @@ record holds that apply to it. A result of zero is not a disposition approval:
 policy eligibility, related records and copies, authority, and exact-scope
 confirmation have not been evaluated by this lookup.
 
-## Remaining disposition work
+## Architecture and specifications
 
-Finalized records retain their existing immutability guards. There is no
-supported command or web control to bypass them. [ADR 0030](decisions/0030-lawful-disposition-scope-and-recovery.md)
+Finalized records retain their existing immutability guards; only the confirmed
+lawful disposition workflow may purge in-scope payloads while preserving
+minimal tombstones. [ADR 0030](decisions/0030-lawful-disposition-scope-and-recovery.md)
 and the [disposition scope specification](disposition-scope.md) define the
 complete destruction scope, dependency refusal rules, backup/restore ledger
 contract, crash/retry states, minimal tombstones with independent retention,
-and honest export verification for the upcoming implementation slices
-(`#211`–`#219`). See also [ADR 0020](decisions/0020-retention-policy-and-hold-administration.md).
+and export verification contracts. See also
+[ADR 0020](decisions/0020-retention-policy-and-hold-administration.md).

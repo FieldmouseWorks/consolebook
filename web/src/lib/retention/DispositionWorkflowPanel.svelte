@@ -120,8 +120,15 @@
                 reason_code: reasonCode,
                 retain_version_hashes: retainVersionHashes
             });
+            // Invalidate confirmation immediately before refreshing lists so a
+            // refresh error can never leave a spent confirmation active.
+            invalidatePreview();
             authorityReference = '';
-            await reload();
+            try {
+                await reload();
+            } catch (refreshErr) {
+                error = describe(refreshErr);
+            }
             message =
                 report.state === 'completed'
                     ? `Disposition run #${report.run_id} completed.`
@@ -131,7 +138,8 @@
                 err instanceof ApiError &&
                 (err.code === 'stale_confirmation' ||
                     err.code === 'confirmation_expired' ||
-                    err.code === 'disposition_not_eligible')
+                    err.code === 'disposition_not_eligible' ||
+                    err.code === 'no_such_record')
             ) {
                 invalidatePreview();
             }

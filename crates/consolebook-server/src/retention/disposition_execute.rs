@@ -207,20 +207,17 @@ pub async fn execute_disposition_with_fault(
         }));
     }
 
-    let report = match cleanup::drive_post_commit_steps(
+    let report = cleanup::drive_post_commit_steps(
         pool,
         actor,
         run_id,
+        DispositionRunState::DbCommittedVacuumPending,
         disposed_record_ids,
         backups,
         executed_at,
         fault,
     )
-    .await?
-    {
-        Ok(report) => report,
-        Err(refusal) => return Ok(Err(refusal)),
-    };
+    .await?;
     Ok(Ok(report))
 }
 
@@ -311,16 +308,18 @@ pub async fn retry_disposition_run_with_fault(
     .context("reading disposed record ids for disposition_run")?;
     tx.commit().await?;
 
-    cleanup::drive_post_commit_steps(
+    let report = cleanup::drive_post_commit_steps(
         pool,
         actor,
         run_id,
+        state,
         disposed_record_ids,
         backups,
         retried_at,
         fault,
     )
-    .await
+    .await?;
+    Ok(Ok(report))
 }
 
 fn validate_execution_input(input: &DispositionExecutionInput) -> Option<Vec<String>> {
