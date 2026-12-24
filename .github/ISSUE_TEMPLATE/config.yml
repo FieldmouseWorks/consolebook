@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Start a discussion or ask a question
+    url: https://github.com/FieldmouseWorks/consolebook/discussions
+    about: Ask questions, propose ideas, or share 911 training workflow feedback (invented examples only).
   - name: Report a security vulnerability privately
     url: https://github.com/FieldmouseWorks/consolebook/security/advisories/new
     about: Do not disclose security vulnerabilities in a public issue.

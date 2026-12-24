@@ -21,9 +21,9 @@ env:
 # Full native CI gate: the guidance guard, rustfmt, clippy, the web build and
 # check, the Rust tests against the embedded interface, and the browser suite.
 # Its job name (`fmt-clippy-test`) is a required check in the `main` ruleset.
-# Passing runs are attested via Conary on pushes to `main` and on same-repo PRs
-# that do not modify `.github/*` (fork PRs lack `attestations: write` and
-# `id-token: write`).
+# Passing runs are attested via Conary on pushes to `main`, manual
+# `workflow_dispatch` runs, and same-repo PRs that do not modify `.github/*`
+# (fork PRs lack `attestations: write` and `id-token: write`).
 jobs:
   changes:
     runs-on: ubuntu-latest
@@ -121,7 +121,7 @@ jobs:
         working-directory: web
   attest:
     needs: [changes, gate]
-    if: always() && needs.gate.result == 'success' && (github.event_name == 'push' || (needs.changes.outputs.ci != 'true' && github.event.pull_request.head.repo.full_name == github.repository))
+    if: always() && needs.gate.result == 'success' && (github.event_name != 'pull_request' || (needs.changes.outputs.ci != 'true' && github.event.pull_request.head.repo.full_name == github.repository))
     permissions:
       contents: read
       id-token: write

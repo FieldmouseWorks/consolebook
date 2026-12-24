@@ -57,9 +57,9 @@ an individual is officially representing the community in public spaces.
 ## Enforcement
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to the project maintainers privately via GitHub (contact the
-[@FieldmouseWorks](https://github.com/FieldmouseWorks) maintainers directly; do
-not post personal data in a public issue). For security vulnerabilities, use
+reported privately to the project maintainers at
+[peter@fieldmouseworks.com](mailto:peter@fieldmouseworks.com) (do not post
+personal data in a public issue). For security vulnerabilities, use
 [SECURITY.md](SECURITY.md) instead.
 
 All complaints will be reviewed and investigated promptly and fairly. All

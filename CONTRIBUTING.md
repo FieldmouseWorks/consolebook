@@ -45,13 +45,17 @@ For focused checks while iterating:
 - Rust tests: `cargo test -p consolebook-server --test <capability>` (or `--lib`)
 - Web typechecking: `(cd web && npm run check)`
 - Single Playwright spec: `(cd web && npx playwright test e2e/<spec>.spec.ts)`
-  after building the web bundle and `cargo build -p consolebook-server`
+  after building the web bundle, running `cargo build -p consolebook-server`,
+  and ensuring Chromium is installed (see
+  [Build and verification](#build-and-verification) for Playwright Chromium or
+  `CONSOLEBOOK_E2E_CHROMIUM`)
 
 ### 3. Pick an issue and open a pull request
 
 1. Check open issues — look for **`good first issue`** or **`help wanted`** to
-   start, or open a **Question or domain feedback** / **Feature or work item**
-   issue before starting a big change.
+   start, start a [GitHub Discussion](https://github.com/FieldmouseWorks/consolebook/discussions),
+   or open a **Question or domain feedback** / **Feature or work item** issue
+   before starting a big change.
 2. Fork the repository and create a branch for one primary issue.
 3. Keep commit subjects and your PR title in `area: plain sentence` form
    (lowercase after the colon, no trailing period, no `feat:`/`fix:` prefix —
@@ -197,14 +201,14 @@ filesystem permissions deny writes, which a privileged runner can bypass.
 The [pr-gate workflow](.github/workflows/pr-gate.yml) runs the guidance guard,
 format, clippy, web build and check, Rust tests against the embedded interface,
 and the browser suite on pull requests and pushes to `main` (attesting passing
-runs via Conary on pushes to `main` and same-repo PRs when `.github/*` is
-unchanged). The [release workflow](.github/workflows/release.yml) builds the
-static Linux archives and installs and upgrades them on a systemd runner. The
-[code-scanning workflow](.github/workflows/code-scanning.yml) runs CodeQL
-directly via `github/codeql-action` for `actions`, `javascript-typescript`,
-and `rust`. The [house workflow](.github/workflows/house.yml) checks same-repo
-PRs against the machine-readable house rules (PR title style and file size
-backstops). Focused local tests help development but do not replace required
+runs via Conary on pushes to `main`, `workflow_dispatch`, and same-repo PRs
+when `.github/*` is unchanged). The [release workflow](.github/workflows/release.yml)
+builds the static Linux archives and installs and upgrades them on a systemd
+runner. The [code-scanning workflow](.github/workflows/code-scanning.yml) runs
+CodeQL directly via `github/codeql-action` for `actions`,
+`javascript-typescript`, and `rust`. The [house workflow](.github/workflows/house.yml)
+holds each pull request to the house rules a machine can read, its title and
+body included. Focused local tests help development but do not replace required
 gates. Preserve exact failure evidence and report only commands actually run;
 an unexplained failure is not a reason to retry.
 
@@ -219,7 +223,10 @@ verification claims without a named revision into guidance files.
 For documentation changes, review the diff, run `git diff --check`, check
 changed relative links and heading anchors, and validate any edited
 issue-template YAML. Compare documented commands with package scripts and the
-existing PR gate. These checks supplement the required build and browser gates
+existing PR gate. When changing agent instructions, inspect the applicable
+global/project chain including any tool-specific override or nested instruction
+file, and check a fresh session when the host supports it; otherwise record
+that limitation. These checks supplement the required build and browser gates
 above; there is no documentation-only exemption.
 
 All fixtures, screenshots, examples, and seed data use invented agencies,

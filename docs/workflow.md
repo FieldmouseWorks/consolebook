@@ -4,8 +4,8 @@
 
 ## Authority and scope
 
-- Repository rules govern how work is structured, verified, and merged.
-- Open PRs ready for review (never as drafts). Once CI is green and all review conversations are resolved, maintainers squash-merge the PR onto `main` ([AGENTS.md](../AGENTS.md#pull-requests)). PRs touching an ADR or `PRINCIPLES.md` wait for the project owner's explicit merge.
+- The user's request is the source of authorization; repository rules govern how authorized work is done.
+- Merging needs no separate grant: open PRs ready for review (never as drafts) and leave merging to maintainers once CI is green and all review conversations are resolved ([AGENTS.md](../AGENTS.md#pull-requests)). PRs touching an ADR or `PRINCIPLES.md` wait for the owner's merge.
 - Deployments and releases require explicit owner authorization.
 - Use invented agencies, people, and incidents only; keep real operational data and credentials out of issues, commits, fixtures, and logs. Security reports follow [SECURITY.md](../SECURITY.md) privately.
 

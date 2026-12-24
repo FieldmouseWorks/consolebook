@@ -9,10 +9,6 @@ on:
     types: [opened, edited, reopened, synchronize]
 jobs:
   house:
-    # Fork PRs receive a read-only GITHUB_TOKEN and cannot post commit statuses
-    # (`statuses: write`). Skip on forks so outside contributors do not hit 403
-    # failures; `house/*` is not a required ruleset check.
-    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
       contents: read
