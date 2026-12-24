@@ -12,12 +12,32 @@
 
 mod cleanup;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Arc, LazyLock, Mutex as StdMutex};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use time::OffsetDateTime;
+use tokio::sync::Mutex as AsyncMutex;
+
+/// Per-installation execution/recovery serialization lock so overlapping
+/// `execute_disposition` and `retry_disposition_run` requests cannot race on
+/// `VACUUM`, the durable recovery ledger, or controlled backup directories.
+static INSTALLATION_LOCKS: LazyLock<StdMutex<HashMap<PathBuf, Arc<AsyncMutex<()>>>>> =
+    LazyLock::new(|| StdMutex::new(HashMap::new()));
+
+fn installation_lock(backups: &BackupSettings) -> Arc<AsyncMutex<()>> {
+    let key = std::fs::canonicalize(backups.data_dir.root())
+        .unwrap_or_else(|_| backups.data_dir.root().to_path_buf());
+    let mut map = INSTALLATION_LOCKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    map.entry(key)
+        .or_insert_with(|| Arc::new(AsyncMutex::new(())))
+        .clone()
+}
 
 use super::disposition_preview::{DispositionPreview, DispositionPreviewInput, build_preview};
 use super::{RetentionRefusal, authorized_read, authorized_write, text_problem};
@@ -139,6 +159,8 @@ pub async fn execute_disposition_with_fault(
     executed_at: i64,
     fault: DispositionExecutionFault,
 ) -> Result<Result<DispositionExecutionReport, RetentionRefusal>> {
+    let lock = installation_lock(backups);
+    let _serial = lock.lock().await;
     let mut tx = match authorized_write(pool, actor, Capability::ExecuteDisposition).await? {
         Ok(tx) => tx,
         Err(refusal) => return Ok(Err(refusal)),
@@ -274,6 +296,8 @@ pub async fn retry_disposition_run_with_fault(
     retried_at: i64,
     fault: DispositionExecutionFault,
 ) -> Result<Result<DispositionExecutionReport, RetentionRefusal>> {
+    let lock = installation_lock(backups);
+    let _serial = lock.lock().await;
     // Check authority, run state, and disposed record IDs inside one governed
     // read transaction (ADR 0030 §1); Phase 4 re-checks authority inside its
     // `BEGIN IMMEDIATE` completion write transaction.

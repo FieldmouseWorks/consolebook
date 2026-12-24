@@ -134,16 +134,19 @@
                     ? `Disposition run #${report.run_id} completed.`
                     : `Disposition run #${report.run_id} committed to SQLite; post-commit cleanup is pending (${report.state}).`;
         } catch (err) {
-            if (
-                err instanceof ApiError &&
-                (err.code === 'stale_confirmation' ||
-                    err.code === 'confirmation_expired' ||
-                    err.code === 'disposition_not_eligible' ||
-                    err.code === 'no_such_record')
-            ) {
+            // Invalidate confirmation on any stale/conflict refusal OR ambiguous
+            // server/transport error (where the DB deletion may already have
+            // committed), leaving it active only on pure 422 field-validation errors.
+            if (!(err instanceof ApiError && err.status === 422)) {
                 invalidatePreview();
+                const base = describe(err);
+                error =
+                    err instanceof ApiError && err.status < 500
+                        ? base
+                        : `${base} Refresh disposition runs to verify whether this run committed.`;
+            } else {
+                error = describe(err);
             }
-            error = describe(err);
         } finally {
             busy = false;
         }

@@ -631,19 +631,31 @@ async fn disposition_http_candidates_preview_execute_and_runs_enforce_authority(
     .await
     .expect("call")
     .expect("re-grant");
-    let (status, recovered) = send(
-        app.clone(),
-        "POST",
-        &format!(
-            "/api/retention/disposition/runs/{}/retry",
-            incomplete.run_id
-        ),
-        &coord_cookie,
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "recovered: {recovered:#}");
-    assert_eq!(recovered["state"], "completed");
+    // Fire TWO overlapping HTTP retry requests concurrently: per-installation
+    // serialization ensures exactly one completes (200) and the second sees
+    // 409 disposition_already_completed without racing on the durable ledger.
+    let retry_uri = format!(
+        "/api/retention/disposition/runs/{}/retry",
+        incomplete.run_id
+    );
+    let ((s1, b1), (s2, b2)) = tokio::join!(
+        send(app.clone(), "POST", &retry_uri, &coord_cookie, None),
+        send(app.clone(), "POST", &retry_uri, &coord_cookie, None),
+    );
+    let mut statuses = [s1, s2];
+    statuses.sort_by_key(StatusCode::as_u16);
+    assert_eq!(
+        statuses,
+        [StatusCode::OK, StatusCode::CONFLICT],
+        "concurrent retries must serialize cleanly: ({s1}, {b1:#}) vs ({s2}, {b2:#})"
+    );
+    let (ok_body, conflict_body) = if s1 == StatusCode::OK {
+        (&b1, &b2)
+    } else {
+        (&b2, &b1)
+    };
+    assert_eq!(ok_body["state"], "completed");
+    assert_eq!(conflict_body["error"], "disposition_already_completed");
 
     // Candidates is now completely empty.
     let (status, final_candidates) = send(

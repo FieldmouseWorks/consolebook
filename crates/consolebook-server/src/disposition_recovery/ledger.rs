@@ -417,6 +417,8 @@ pub fn read_required_ledger(path: &Path) -> std::result::Result<DispositionLedge
     parse_and_verify(path, &bytes)
 }
 
+static LEDGER_TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Atomically writes and fsyncs a canonical recovery ledger (temp file +
 /// `sync_all` + rename + file/directory fsync).
 pub fn write_ledger_atomic(path: &Path, ledger: &DispositionLedger) -> Result<()> {
@@ -430,7 +432,8 @@ pub fn write_ledger_atomic(path: &Path, ledger: &DispositionLedger) -> Result<()
         .file_name()
         .context("disposition ledger path has no file name")?
         .to_string_lossy();
-    let tmp_path = parent.join(format!(".{name}.{}.tmp", std::process::id()));
+    let seq = LEDGER_TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp_path = parent.join(format!(".{name}.{}.{seq}.tmp", std::process::id()));
     let write_res = (|| -> Result<()> {
         let mut file = File::create(&tmp_path)
             .with_context(|| format!("creating temporary ledger {}", tmp_path.display()))?;
