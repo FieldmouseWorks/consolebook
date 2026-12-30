@@ -23,7 +23,7 @@ Run from anywhere in the repo (no docs-only exemption):
 
 ```sh
 cargo xtask proof                     # Playwright-managed Chromium
-cargo xtask proof --chromium PATH     # system / Nix-store Chromium (or CONSOLEBOOK_E2E_CHROMIUM)
+cargo xtask proof --chromium PATH     # installed Chromium (or set CONSOLEBOOK_E2E_CHROMIUM)
 ```
 
 `cargo xtask proof` reads the exact `sh` sequence from `CONTRIBUTING.md`, stops at the first failure, and writes a new directory under `.proof/` containing `receipt.md`, `receipt.json`, step logs, and `e2e-report.json`. Run unprivileged so Unix permission tests remain valid (under root in a disposable container, drop `dac_override`, `dac_read_search`, and `fowner` with `setpriv`).

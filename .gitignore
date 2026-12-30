@@ -24,6 +24,3 @@ CLAUDE.local.md
 
 # Release archives written by scripts/package-release.sh
 /dist/
-
-# Nix build output
-/result
